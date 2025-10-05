@@ -17,10 +17,10 @@
 
 ## Daftar Isi
 
-1. [Deskripsi Singkat](#-deskripsi-singkat)
-2. [Cara Menjalankan](#-cara-menjalankan)
-3. [Fitur yang Dibuat](#-fitur-yang-dibuat)
-4. [Struktur Direktori](#-struktur-direktori)
+1. [Deskripsi Singkat](#deskripsi-singkat)
+2. [Cara Menjalankan](#cara-menjalankan)
+3. [Fitur yang Dibuat](#fitur-yang-dibuat)
+4. [Struktur Direktori](#struktur-direktori)
 
 ---
 
