@@ -1,6 +1,6 @@
 ![Credit: 朧月](mascot.jpg)
 
-# Milestone 1 IF2130 Sistem Operasi - 2025/2026
+# Milestone 0 IF2130 Sistem Operasi - 2025/2026
 
 **Kelompok:** factOS
 
@@ -26,12 +26,12 @@
 
 ## Deskripsi Singkat
 Repository ini berisi hasil implementasi **Milestone 1 (Chapter 1)** Tugas Besar IF2130 Sistem Operasi 2025/2026.  
-Tujuan milestone ini adalah membangun lapisan kernel dasar yang dapat:
-- Menampilkan teks ke layar melalui framebuffer driver,
-- Mengelola Interrupt Descriptor Table (IDT),
-- Melakukan PIC remapping agar interrupt perangkat dapat digunakan,
-- Menangani keyboard interrupt (IRQ1) dan menampilkan scancode/karakter,
-- Menginisialisasi GDT, IDT, dan ISR sehingga sistem berjalan penuh di Protected Mode.
+Tujuan milestone ini adalah membuat sistem operasi dasar 32-bit x86 yang:
+-
+- Memiliki Driver Text Framebuffer yang dapat menampilkan teks ASCII ,
+- Memiliki sistem interrupt yang sudah dimapping dalam **Interrupt Descriptor Table (IDT)**,
+- Menghubungkan **Interrupt Service Routine (ISR)** dengan IDT,
+- Mengimplementasikan driver keyboard 
 
 ---
 
@@ -50,12 +50,14 @@ qemu-system-i386 -cdrom bin/OS2025.iso
 ---
 
 ## Fitur yang Dibuat
-
 | Tahap | Fitur / Langkah | Deskripsi |
-|:------|:----------------|:-----------|
-| **1.1 Framebuffer Driver** | Implementasi penulisan karakter ke layar | Menulis fungsi `framebuffer_write()`, `framebuffer_clear()`, dan `framebuffer_set_cursor()` untuk output teks melalui video memory 0xB8000. |
-| **1.2 Interrupt** | Inisialisasi dan pemanggilan interrupt | Menyusun struktur `IDTGate`, membuat fungsi `set_interrupt_gate()` dan `initialize_idt()`, serta memanggil `lidt` dan `sti` agar CPU dapat menangani interrupt. |
-| **1.3 Keyboard Driver** | Menangani input dari keyboard | Ditambahkan driver keyboard yang membaca scancode dari port I/O `0x60`, mengonversinya menjadi karakter ASCII melalui `scancode_to_ascii()`, serta menyimpan hasilnya ke buffer. Fungsi `keyboard_isr()` menjadi interrupt handler untuk IRQ1 yang terdaftar pada IDT. |
+| :-----| :---------------| :---------|
+| **1.1 Text Framebuffer Driver** | Implementasi driver tampilan berbasis teks | Mengimplementasikan driver framebuffer berbasis teks 80×25 dengan *memory-mapped I/O* pada alamat `0xB8000`. Menyediakan fungsi `framebuffer_write()`, `framebuffer_set_cursor()`, dan `framebuffer_clear()` untuk menulis karakter ASCII dan mengatur posisi kursor. |
+| **1.2 Interrupt Descriptor Table (IDT | Implementasi sistem interrupt dan ISR dasar | Membuat struktur `IDTGate` dan `IDTR`, lalu mengimplementasikan `set_interrupt_gate()` serta `initialize_idt()` untuk menangani interrupt. Menambahkan handler dummy untuk uji coba dengan `int $0x4` dan mengonfigurasi PIC melalui *IRQ remapping* agar CPU dapat menerima interrupt eksternal. |
+| **1.3.1 IRQ1 - Keyboard Controller** | Aktivasi interrupt keyboard pada PIC | Mengaktifkan IRQ1 pada **PIC (Programmable Interrupt Controller)** menggunakan `activate_keyboard_interrupt()` agar CPU dapat menerima sinyal dari keyboard. Fungsi ini dipanggil setelah `initialize_idt()` dalam `kernel_setup()`. |
+| **1.3.2 Keyboard ISR (Interrupt Service Routine)** | Penanganan interrupt input keyboard | Mengimplementasikan `keyboard_isr()` yang membaca *scancode* dari port `KEYBOARD_DATA_PORT`, mengonversinya ke karakter ASCII menggunakan `keyboard_scancode_1_to_ascii_map`, lalu menyimpannya ke buffer input. ISR bersifat non-blocking dan selalu melakukan `pic_ack()` untuk mengosongkan buffer controller. |
+| **1.3.3 Keyboard Interface** | Pengelolaan status input keyboard | Menyediakan interface `keyboard_state_activate()`, `keyboard_state_deactivate()`, dan `get_keyboard_buffer()` untuk mengatur status pembacaan input dan mengambil karakter dari buffer. Semua fungsi memanipulasi struktur `keyboard_state`. |
+| **1.3.4 Kernel Integration & Testing** | Integrasi driver keyboard dengan kernel utama | Menguji driver dengan loop pembacaan keyboard pada `kernel_setup()`. Input dari keyboard ditampilkan langsung ke framebuffer secara real-time, menandakan sistem operasi sudah mampu menerima input pengguna melalui interrupt. |
 
 ---
 
@@ -72,33 +74,37 @@ qemu-system-i386 -cdrom bin/OS2025.iso
 ├─ ch3/
 ├─ ch4/
 bin/
+├─ .gitignore
+├─ kernel
+├─ kernel.o
+├─ gdt.o
+├─ kernel-entrypoint.o
+├─ OS2025.iso
 other/
 ├─ grub1
 src/
 ├─ header/
+│  ├─ kernel-entrypoint.h
 │  ├─ cpu/
 │  │  ├─ gdt.h
-│  │  ├─ idt.h
-│  │  ├─ interrupt.h
-│  │  ├─ portio.h
-│  ├─ driver/
-│  │  └─ keyboard.h
-│  ├─ text/
-│  │  └─ framebuffer.h
+      ├─ idt.h
+      ├─ interrupt.h
+   ├─ driver/
+      ├─ keyboard.h/
+   ├─ text/
+      ├─ framebuffer.h/
 │  ├─ stdlib/
-│  │  └─ string.h
-│  └─ kernel-entrypoint.h
+│  │  ├─ string.h
 ├─ stdlib/
 │  ├─ string.c
+├─ kernel-entrypoint.s
+├─ intsetup.s
+├─ gdt.c
+├─ keyboard.c
 ├─ framebuffer.c
 ├─ idt.c
 ├─ interrupt.c
-├─ intsetup.s
-├─ kernel-entrypoint.s
-├─ gdt.c
 ├─ kernel.c
-├─ keyboard.c
-├─ portio.c
 ├─ linker.ld
 ├─ menu.lst
 .gitignore
