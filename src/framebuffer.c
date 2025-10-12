@@ -26,6 +26,13 @@ void framebuffer_set_cursor(uint8_t r, uint8_t c)
 
 void framebuffer_clear(void)
 {
+    uint8_t *framebuffer = (uint8_t *)FRAMEBUFFER_MEMORY_OFFSET;
+
     memset((void *)FRAMEBUFFER_MEMORY_OFFSET, 0,
            FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT * 2);
+
+    for (int i = 1; i < FRAMEBUFFER_WIDTH * FRAMEBUFFER_HEIGHT * 2; i += 2)
+    {
+        framebuffer[i] = 0x07;
+    }
 }
