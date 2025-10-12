@@ -66,4 +66,6 @@ struct GDTR {
     struct GlobalDescriptorTable *address;
 } __attribute__((packed));
 
+extern void load_gdt(struct GDTR *gdtr);
+
 #endif
