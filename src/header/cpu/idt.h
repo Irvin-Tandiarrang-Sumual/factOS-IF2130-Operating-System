@@ -49,7 +49,9 @@ struct IDTGate {
  * Interrupt Descriptor Table, containing lists of IDTGate.
  * One IDT already defined in idt.c
 */
-extern struct IDTR _idt_idtr;
+struct IDT {
+    struct IDTGate table[IDT_MAX_ENTRY_COUNT];
+} __attribute__((packed));
 /**
  * IDTR, carrying information where's the IDT located and size.
  * Global kernel variable defined at idt.c.
