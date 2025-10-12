@@ -1,6 +1,6 @@
 ![Credit: 朧月](mascot.jpg)
 
-# Milestone 0 IF2130 Sistem Operasi - 2025/2026
+# Milestone 1 IF2130 Sistem Operasi - 2025/2026
 
 **Kelompok:** factOS
 
@@ -25,12 +25,13 @@
 ---
 
 ## Deskripsi Singkat
-Repository ini berisi hasil implementasi **Milestone 0 (Chapter 0)** Tugas Besar IF2130 Sistem Operasi 2025/2026.  
-Tujuan milestone ini adalah membuat sistem operasi dasar 32-bit x86 yang:
-- Dapat di-*boot* menggunakan GRUB,
-- Menggunakan linker dan entrypoint,
-- Memiliki kernel yang berjalan di Protected Mode,
-- Mengimplementasikan **Global Descriptor Table (GDT)** yang valid.
+Repository ini berisi hasil implementasi **Milestone 1 (Chapter 1)** Tugas Besar IF2130 Sistem Operasi 2025/2026.  
+Tujuan milestone ini adalah membangun lapisan kernel dasar yang dapat:
+- Menampilkan teks ke layar melalui framebuffer driver,
+- Mengelola Interrupt Descriptor Table (IDT),
+- Melakukan PIC remapping agar interrupt perangkat dapat digunakan,
+- Menangani keyboard interrupt (IRQ1) dan menampilkan scancode/karakter,
+- Menginisialisasi GDT, IDT, dan ISR sehingga sistem berjalan penuh di Protected Mode.
 
 ---
 
@@ -52,13 +53,9 @@ qemu-system-i386 -cdrom bin/OS2025.iso
 
 | Tahap | Fitur / Langkah | Deskripsi |
 |:------|:----------------|:-----------|
-| **0.1 Tools Preparation** | Instalasi dan konfigurasi toolchain | Menginstal dan menyiapkan `gcc`, `nasm`, `qemu`, `make`, dan `genisoimage` untuk kompilasi sistem operasi 32-bit. |
-| **0.2.1 C Kernel & Linker** | Implementasi kernel dasar dan linker script | Membuat file `kernel.c`, `kernel-entrypoint.s`, dan `linker.ld` agar kernel dapat di-compile dan dijalankan pada alamat 1 MB (0x00100000). |
-| **0.2.2 Image Creation & Automation** | Automasi build sistem dan pembuatan ISO | Menambahkan aturan di `Makefile` untuk mengompilasi kernel, membuat struktur folder `iso/boot/grub/`, dan menghasilkan file bootable `OS2025.iso`. |
-| **0.2.3 Running OS in QEMU** | Menjalankan kernel melalui GRUB di QEMU | Menguji hasil build dengan `qemu-system-i386` dan memastikan kernel berjalan stabil (tampilan layar hitam menandakan kernel berhasil loop). |
-| **0.3.1 Segment Descriptor** | Menyusun struktur data Segment Descriptor | Melengkapi struktur `SegmentDescriptor` di `gdt.h` sesuai diagram Intel Manual (64-bit lengkap dengan bit-field). |
-| **0.3.2 GDT & GDTR Definition** | Implementasi Global Descriptor Table (GDT) dan GDTR | Mendefinisikan tabel `global_descriptor_table` dan register `GDTR` di `gdt.c`, serta mengatur segment descriptor untuk kode dan data kernel. |
-| **0.3.3 Load GDT** | Memuat GDT ke CPU | Memanggil prosedur `load_gdt(&_gdt_gdtr)` di `kernel_setup()` untuk mengaktifkan segmentasi memori di Protected Mode. |
+| **1.1 Framebuffer Driver** | Implementasi penulisan karakter ke layar | Menulis fungsi `framebuffer_write()`, `framebuffer_clear()`, dan `framebuffer_set_cursor()` untuk output teks melalui video memory 0xB8000. |
+| **1.2 Interrupt** | Inisialisasi dan pemanggilan interrupt | Menyusun struktur `IDTGate`, membuat fungsi `set_interrupt_gate()` dan `initialize_idt()`, serta memanggil `lidt` dan `sti` agar CPU dapat menangani interrupt. |
+| **1.3 Keyboard Driver** | Menangani input dari keyboard | Ditambahkan driver keyboard yang membaca scancode dari port I/O `0x60`, mengonversinya menjadi karakter ASCII melalui `scancode_to_ascii()`, serta menyimpan hasilnya ke buffer. Fungsi `keyboard_isr()` menjadi interrupt handler untuk IRQ1 yang terdaftar pada IDT. |
 
 ---
 
@@ -75,26 +72,33 @@ qemu-system-i386 -cdrom bin/OS2025.iso
 ├─ ch3/
 ├─ ch4/
 bin/
-├─ .gitignore
-├─ kernel
-├─ kernel.o
-├─ gdt.o
-├─ kernel-entrypoint.o
-├─ OS2025.iso
 other/
 ├─ grub1
 src/
 ├─ header/
-│  ├─ kernel-entrypoint.h
 │  ├─ cpu/
 │  │  ├─ gdt.h
+│  │  ├─ idt.h
+│  │  ├─ interrupt.h
+│  │  ├─ portio.h
+│  ├─ driver/
+│  │  └─ keyboard.h
+│  ├─ text/
+│  │  └─ framebuffer.h
 │  ├─ stdlib/
-│  │  ├─ string.h
+│  │  └─ string.h
+│  └─ kernel-entrypoint.h
 ├─ stdlib/
 │  ├─ string.c
+├─ framebuffer.c
+├─ idt.c
+├─ interrupt.c
+├─ intsetup.s
 ├─ kernel-entrypoint.s
 ├─ gdt.c
 ├─ kernel.c
+├─ keyboard.c
+├─ portio.c
 ├─ linker.ld
 ├─ menu.lst
 .gitignore
