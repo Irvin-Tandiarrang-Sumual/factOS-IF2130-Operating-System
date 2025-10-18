@@ -65,21 +65,11 @@ qemu-system-i386 -cdrom bin/OS2025.iso
 
 ```bash
 .vscode/                     
-├── launch.json
-├── tasks.json
+├─ launch.json
+├─ tasks.json
 ├─ settings.json
 .kit/
-├─ ch1/
-├─ ch2/
-├─ ch3/
-├─ ch4/
 bin/
-├─ .gitignore
-├─ kernel
-├─ kernel.o
-├─ gdt.o
-├─ kernel-entrypoint.o
-├─ OS2025.iso
 other/
 ├─ grub1
 src/
@@ -88,27 +78,32 @@ src/
 │  ├─ cpu/
 │  │  ├─ gdt.h
 │  │  ├─ idt.h
-│  │  ├─ interrupt.h
+│  │  ├─ portio.h 
+│  │  └─ interrupt.h
 │  ├─ driver/
-│  │  ├─ keyboard.h/
+│  │  └─ keyboard.h/
 │  ├─ text/
-│  │  ├─ framebuffer.h/
-│  ├─ stdlib/
-│  │  ├─ string.h
+│  │  └─ framebuffer.h/
+│  └─ stdlib/
+│     └─ string.h
 ├─ stdlib/
-│  ├─ string.c
+│  └─ string.c
+├─ cpu/
+│  ├─ gdt.c
+│  ├─ idt.c
+│  ├─ portio.c 
+│  ├─ interrupt.c
+│  └─ intsetup.s
+├─ driver/
+│  └─ keyboard.c
+├─ text/
+│  └─ framebuffer.c
 ├─ kernel-entrypoint.s
-├─ intsetup.s
-├─ gdt.c
-├─ keyboard.c
-├─ framebuffer.c
-├─ idt.c
-├─ interrupt.c
 ├─ kernel.c
 ├─ linker.ld
-├─ menu.lst
+└─ menu.lst
 .gitignore
 makefile
 README.md
- 
+mascot.jpg
 ```                  
