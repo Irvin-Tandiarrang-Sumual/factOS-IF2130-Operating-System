@@ -4,8 +4,6 @@
 #include "header/cpu/portio.h"
 #include "header/stdlib/string.h"
 
-void *isr_stub_table[ISR_STUB_TABLE_LIMIT] = {0};
-
 struct IDT interrupt_descriptor_table __attribute__((aligned(16)));
 struct IDTR _idt_idtr;
 
