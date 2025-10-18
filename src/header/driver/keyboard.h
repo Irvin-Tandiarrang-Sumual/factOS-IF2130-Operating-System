@@ -10,13 +10,20 @@
 #define EXT_SCANCODE_DOWN      0x50
 #define EXT_SCANCODE_LEFT      0x4B
 #define EXT_SCANCODE_RIGHT     0x4D
+#define EXT_SCANCODE_PAGE_UP   0x49
+#define EXT_SCANCODE_PAGE_DOWN 0x51
 
 #define KEYBOARD_DATA_PORT     0x60
 #define EXTENDED_SCANCODE_BYTE 0xE0
+#define KEYBOARD_BUFFER_SIZE   256
 
-// Additional key
-#define KEY_LSHIFT             0x2A
-#define KEY_RSHIFT             0x36
+#define KEY_UP         0x80
+#define KEY_DOWN       0x81
+#define KEY_LEFT       0x82
+#define KEY_RIGHT      0x83
+#define KEY_PAGE_UP    0x84
+#define KEY_PAGE_DOWN  0x85
+
 /**
  * keyboard_scancode_1_to_ascii_map[256], Convert scancode values that correspond to ASCII printables
  * How to use this array: ascii_char = k[scancode]
@@ -36,7 +43,7 @@ struct KeyboardDriverState {
     bool read_extended_mode;
     bool keyboard_input_on;
     char keyboard_buffer;
-    bool shift_is_pressed;
+    uint8_t buffer_index;
 } __attribute((packed));
 
 
@@ -59,6 +66,6 @@ void get_keyboard_buffer(char *buf);
  */
 void keyboard_isr(void);
 
-// transform character when shift is pressed
-char shift_transform(char character);
+void keyboard_process_scancode(uint8_t scancode);
+
 #endif
