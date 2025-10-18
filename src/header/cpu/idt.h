@@ -14,7 +14,6 @@
 
 // Interrupt Handler / ISR stub for reducing code duplication, this array can be iterated in initialize_idt()
 extern void *isr_stub_table[ISR_STUB_TABLE_LIMIT];
-
 extern struct IDTR _idt_idtr;
 
 /**
@@ -54,7 +53,7 @@ struct IDTGate {
  */
 // TODO : Implement
 // ...
-struct IDT {
+struct InterruptDescriptorTable {
     struct IDTGate table[IDT_MAX_ENTRY_COUNT];
 } __attribute__((packed));
 /**
@@ -66,8 +65,8 @@ struct IDT {
 // TODO : Implement
 // ...
 struct IDTR {
-    uint16_t limit;
-    uint32_t base;
+    uint16_t size;
+    struct InterruptDescriptorTable *offset;
 } __attribute__((packed));
 
 
