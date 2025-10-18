@@ -3,6 +3,8 @@
 #include "header/cpu/interrupt.h"
 #include "header/cpu/portio.h"
 #include "header/text/framebuffer.h"
+#include "header/driver/keyboard.h"
+
 
 void io_wait(void) {
     out(0x80, 0);
