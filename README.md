@@ -101,7 +101,7 @@ src/
 ├─ kernel-entrypoint.s
 ├─ kernel.c
 ├─ linker.ld
-└─ menu.lst
+├─ menu.lst
 .gitignore
 makefile
 README.md
