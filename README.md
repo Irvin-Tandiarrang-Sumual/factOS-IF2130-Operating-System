@@ -87,12 +87,12 @@ src/
 │  ├─ kernel-entrypoint.h
 │  ├─ cpu/
 │  │  ├─ gdt.h
-      ├─ idt.h
-      ├─ interrupt.h
-   ├─ driver/
-      ├─ keyboard.h/
-   ├─ text/
-      ├─ framebuffer.h/
+│  │  ├─ idt.h
+│  │  ├─ interrupt.h
+│  ├─ driver/
+│  │  ├─ keyboard.h/
+│  ├─ text/
+│  │  ├─ framebuffer.h/
 │  ├─ stdlib/
 │  │  ├─ string.h
 ├─ stdlib/
