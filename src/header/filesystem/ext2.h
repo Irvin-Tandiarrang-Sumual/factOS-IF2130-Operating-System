@@ -1,11 +1,11 @@
 #ifndef _EXT2_H
 #define _EXT2_H
 
-#include "disk.h"
+#include "../driver/disk.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include "../stdlib/stdtype.h"
+
 
 /* -- IF2130 File System constants -- */
 #define BOOT_SECTOR 0                                                            // legacy from FAT32 filesystem IF2130 OS
@@ -48,7 +48,7 @@ struct EXT2DriverRequest
     uint8_t name_len;
     uint32_t parent_inode;
     uint32_t buffer_size;
-
+    uint32_t bytes_read_or_written;
     bool is_directory;
 } __attribute__((packed));
 
@@ -205,6 +205,7 @@ struct EXT2DirectoryEntry
      * 8bit unsigned value used to indicate file type.
      */
     uint8_t file_type;
+    char name[];
 
 } __attribute__((packed));
 
