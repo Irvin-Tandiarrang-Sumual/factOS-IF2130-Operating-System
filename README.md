@@ -1,6 +1,6 @@
 ![Credit: 朧月](mascot.jpg)
 
-# Milestone 0 IF2130 Sistem Operasi - 2025/2026
+# Milestone 2 IF2130 Sistem Operasi - 2025/2026
 
 **Kelompok:** factOS
 
@@ -25,24 +25,29 @@
 ---
 
 ## Deskripsi Singkat
-Repository ini berisi hasil implementasi **Milestone 1 (Chapter 1)** Tugas Besar IF2130 Sistem Operasi 2025/2026.  
-Tujuan milestone ini adalah membuat sistem operasi dasar 32-bit x86 yang:
--
-- Memiliki Driver Text Framebuffer yang dapat menampilkan teks ASCII ,
-- Memiliki sistem interrupt yang sudah dimapping dalam **Interrupt Descriptor Table (IDT)**,
-- Menghubungkan **Interrupt Service Routine (ISR)** dengan IDT,
-- Mengimplementasikan driver keyboard 
+Repository ini berisi hasil implementasi **Milestone 2 (Chapter 2)** Tugas Besar IF2130 Sistem Operasi 2025/2026.  
+Tujuan milestone ini adalah untuk mengimplementasikan subsistem File System berbasis EXT2 (Second Extended File System) dengan beberapa modifikasi untuk penyederhanaan.
 
 ---
 
 ## Cara Menjalankan
 
-### 1. Build ISO
+### 1. Membuat Disk Image (Sekali Saja)
+Jalankan perintah berikut untuk membuat media penyimpanan permanen sistem operasi:
+```bash
+make disk
+```
+Perintah ini akan membuat file bin/storage.bin berukuran 4 MiB yang digunakan sebagai HDD virtual oleh QEMU.
+File ini akan menjadi lokasi penyimpanan data pada file system EXT2.
+Catatan:
+Jalankan make disk hanya sekali di awal.
+Jika dijalankan ulang, isi file system sebelumnya akan hilang karena image baru dibuat ulang.
+### 2. Build ISO
 Jalankan perintah berikut di terminal WSL (Ubuntu):
 ```bash
 make iso
 ```
-### 2. Jalankan di QEMU
+### 3. Jalankan di QEMU
 Gunakan perintah berikut untuk menjalankan kernel:
 ```bash
 qemu-system-i386 -cdrom bin/OS2025.iso
@@ -52,12 +57,13 @@ qemu-system-i386 -cdrom bin/OS2025.iso
 ## Fitur yang Dibuat
 | Tahap | Fitur / Langkah | Deskripsi |
 | :-----| :---------------| :---------|
-| **1.1 Text Framebuffer Driver** | Implementasi driver tampilan berbasis teks | Mengimplementasikan driver framebuffer berbasis teks 80×25 dengan *memory-mapped I/O* pada alamat `0xB8000`. Menyediakan fungsi `framebuffer_write()`, `framebuffer_set_cursor()`, dan `framebuffer_clear()` untuk menulis karakter ASCII dan mengatur posisi kursor. |
-| **1.2 Interrupt Descriptor Table (IDT)** | Implementasi sistem interrupt dan ISR dasar | Membuat struktur `IDTGate` dan `IDTR`, lalu mengimplementasikan `set_interrupt_gate()` serta `initialize_idt()` untuk menangani interrupt. Menambahkan handler dummy untuk uji coba dengan `int $0x4` dan mengonfigurasi PIC melalui *IRQ remapping* agar CPU dapat menerima interrupt eksternal. |
-| **1.3.1 IRQ1 - Keyboard Controller** | Aktivasi interrupt keyboard pada PIC | Mengaktifkan IRQ1 pada **PIC (Programmable Interrupt Controller)** menggunakan `activate_keyboard_interrupt()` agar CPU dapat menerima sinyal dari keyboard. Fungsi ini dipanggil setelah `initialize_idt()` dalam `kernel_setup()`. |
-| **1.3.2 Keyboard ISR (Interrupt Service Routine)** | Penanganan interrupt input keyboard | Mengimplementasikan `keyboard_isr()` yang membaca *scancode* dari port `KEYBOARD_DATA_PORT`, mengonversinya ke karakter ASCII menggunakan `keyboard_scancode_1_to_ascii_map`, lalu menyimpannya ke buffer input. ISR bersifat non-blocking dan selalu melakukan `pic_ack()` untuk mengosongkan buffer controller. |
-| **1.3.3 Keyboard Interface** | Pengelolaan status input keyboard | Menyediakan interface `keyboard_state_activate()`, `keyboard_state_deactivate()`, dan `get_keyboard_buffer()` untuk mengatur status pembacaan input dan mengambil karakter dari buffer. Semua fungsi memanipulasi struktur `keyboard_state`. |
-| **1.3.4 Kernel Integration & Testing** | Integrasi driver keyboard dengan kernel utama | Menguji driver dengan loop pembacaan keyboard pada `kernel_setup()`. Input dari keyboard ditampilkan langsung ke framebuffer secara real-time, menandakan sistem operasi sudah mampu menerima input pengguna melalui interrupt. |
+| **2.1 Disk Driver** | IImplementasi driver ATA berbasis PIO | Mengimplementasikan driver ATA (Advanced Technology Attachment) menggunakan mode Programmed I/O (PIO) untuk membaca dan menulis blok data ke media penyimpanan non-volatile. Driver menyediakan fungsi `read_blocks()` dan `write_blocks()` dengan skema Logical Block Addressing (LBA). |
+| **2.2 Disk Image** | Integrasi media penyimpanan persistensi | Menambahkan recipe `disk` pada Makefile untuk membuat disk image `storage.bin` berukuran 4 MiB menggunakan `qemu-img`. Image ini dihubungkan ke QEMU sebagai HDD virtual agar hasil penulisan file system bersifat persisten. |
+| **2.3 Volatile & Non-Volatile Memory** | Pemisahan memori sementara dan permanen | Menjelaskan perbedaan antara RAM (volatile) dan storage (non-volatile). Kode yang ditulis memanfaatkan konsep ini untuk membedakan data sementara di memori dengan data permanen pada disk. |
+| **2.4 FS: Design of EXT2 – IF2130 Edition** | Desain struktur dan perilaku file system | Mendesain sistem file EXT2-IF2130 Edition, mencakup superblock, block group descriptor, inode, dan directory entry. Struktur ini menentukan cara alokasi blok, metadata, dan relasi antar-file serta direktori. |
+| **2.5 FS: Initializer** | Inisialisasi file system dan superblock | Mengimplementasikan prosedur inisialisasi file system (`create_ext2()`, `is_empty_storage()`, dan `initialize_filesystem_ext2()`) untuk membuat signature, superblock awal, serta struktur dasar pada disk kosong. |
+| **2.6 FS: CRUD** | Implementasi operasi dasar file system | Mengimplementasikan empat operasi utama: `read()`, `read_directory()`, `write()`, dan `delete()`. Semua operasi menggunakan struktur `EXT2DriverRequest` dan memperhatikan validasi tipe, ukuran buffer, serta integritas data. |
+| **2.7 Extras: Hardware** | Pembahasan tambahan terkait hardware | Menjelaskan konsep lanjutan seperti Direct Memory Access (DMA), device recognition & hot-plug, serta kaitan file system dengan digital forensic dan fenomena fragmentasi pada media penyimpanan. |
 
 ---
 
@@ -81,9 +87,12 @@ src/
 │  │  ├─ portio.h 
 │  │  └─ interrupt.h
 │  ├─ driver/
-│  │  └─ keyboard.h/
+│  │  ├─ disk.h
+│  │  └─ keyboard.h
 │  ├─ text/
-│  │  └─ framebuffer.h/
+│  │  └─ framebuffer.h
+│  ├─ filesystem/
+│  │  └─ ext2.h
 │  └─ stdlib/
 │     └─ string.h
 ├─ stdlib/
@@ -95,9 +104,12 @@ src/
 │  ├─ interrupt.c
 │  └─ intsetup.s
 ├─ driver/
+│  ├─ disk.c
 │  └─ keyboard.c
 ├─ text/
 │  └─ framebuffer.c
+├─ filesystem/
+│  └─ ext2.c
 ├─ kernel-entrypoint.s
 ├─ kernel.c
 ├─ linker.ld
