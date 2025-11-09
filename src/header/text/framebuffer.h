@@ -11,6 +11,9 @@
 #define CURSOR_PORT_CMD 0x03D4
 #define CURSOR_PORT_DATA 0x03D5
 
+extern int currentRow;
+extern int currentCol;
+
 /**
  * Terminal framebuffer
  * Resolution: 80x25

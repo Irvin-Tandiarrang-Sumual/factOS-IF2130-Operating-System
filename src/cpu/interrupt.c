@@ -1,10 +1,18 @@
 #include <stdint.h>
 #include <stddef.h>
+
+// #include <stdio.h>
+// #include <stdlib.h>  
+// #include <string.h>
+
 #include "header/cpu/interrupt.h"
 #include "header/cpu/portio.h"
 #include "header/cpu/gdt.h"
 #include "header/text/framebuffer.h"
 #include "header/driver/keyboard.h"
+#include "header/filesystem/ext2.h"
+#include "header/stdlib/string.h"
+#include "header/driver/disk.h"
 
 struct TSSEntry _interrupt_tss_entry = {
     .ss0 = GDT_KERNEL_DATA_SEGMENT_SELECTOR,
@@ -74,6 +82,33 @@ void set_tss_kernel_current_stack(void)
     _interrupt_tss_entry.esp0 = stack_ptr + 8;
 }
 
+void puts(const char* str, uint32_t len, uint8_t fg_color) {
+    for (uint32_t i = 0; i < len; i++) {
+        // Kalau ketemu newline
+        if (str[i] == '\n') {
+            currentRow++;
+            currentCol = 0;
+            continue;
+        }
+        framebuffer_write(currentRow, currentCol, str[i], fg_color, 0x0); // BG = hitam
+        currentCol++;
+        // Kalau udah sampai ujung kanan
+        if (currentCol >= FRAMEBUFFER_WIDTH) {
+            currentCol = 0;
+            currentRow++;
+        }
+        // Kalau udah sampai bawah layar
+        if (currentRow >= FRAMEBUFFER_HEIGHT) {
+            framebuffer_clear();
+            currentRow = 0;
+            currentCol = 0;
+        }
+    }
+}
+
+
+
+
 void syscall(struct InterruptFrame frame) {
     switch (frame.cpu.general.eax) {
         case 0:
@@ -83,9 +118,6 @@ void syscall(struct InterruptFrame frame) {
             break;
         case 4:
             get_keyboard_buffer((char*) frame.cpu.general.ebx);
-            break;
-        case 5:
-            framebuffer_write(frame.cpu.general.ebx, frame.cpu.general.ecx);
             break;
         case 6:
             puts((char*) frame.cpu.general.ebx,
@@ -97,3 +129,5 @@ void syscall(struct InterruptFrame frame) {
             break;
     }
 }
+
+
