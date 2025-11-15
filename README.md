@@ -42,10 +42,10 @@ qemu-system-i386 -cdrom bin/OS2025.iso
 ---
 
 ## Fitur yang Diimplementasikan
-3.1 Paging
-3.2 User Mode
-3.3 System Call
-3.4 Shell (User Mode)
+### 3.1 Paging
+### 3.2 User Mode
+### 3.3 System Call
+### 3.4 Shell (User Mode)
 
 ---
           
