@@ -95,7 +95,7 @@ int main(int argc, char *argv[])
 
     reqread = request;
     reqread.buf = read_buffer;
-    int retcode = read(reqread);
+    int retcode = read(&reqread);
     if (retcode == 0)
     {
         bool same = true;

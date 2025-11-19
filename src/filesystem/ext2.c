@@ -339,7 +339,8 @@ bool find_entry_in_directory(uint32_t parent_inode_num, const char* name, uint8_
                 break; 
             }
             if (entry->inode != 0 && entry->name_len == name_len) {
-                if (memcmp(entry->name, name, name_len) == 0) {    
+                char *entry_name = get_entry_name(entry);
+                if (memcmp(entry_name, name, name_len) == 0) {    
                     memcpy(result_entry, entry, sizeof(struct EXT2DirectoryEntry) + name_len);
                     return true; 
                 }
@@ -640,13 +641,13 @@ void sync_filesystem_metadata(void) {
     metadata_dirty = false; 
 }
 
-int8_t read(struct EXT2DriverRequest request) {
-    if (!request.name || request.name_len == 0) {
+int8_t read(struct EXT2DriverRequest *request) {
+    if (!request || !request->name || request->name_len == 0) {
         return -1; // Invalid request
     }
 
     struct EXT2DirectoryEntry entry;
-    if (!find_entry_in_directory(request.parent_inode, request.name, request.name_len, &entry)) {
+    if (!find_entry_in_directory(request->parent_inode, request->name, request->name_len, &entry)) {
         return 3; // File tidak ditemukan
     }
 
@@ -659,18 +660,19 @@ int8_t read(struct EXT2DriverRequest request) {
         return 4; // Parent folder / inode tidak dapat dibaca
     }
 
-    if (request.buffer_size < file_inode.i_size) {
+    if (request->buffer_size < file_inode.i_size) {
         return 2; // Buffer tidak cukup
     }
 
-    uint8_t *buffer_ptr = (uint8_t *)request.buf;
+    uint8_t *buffer_ptr = (uint8_t *)request->buf;
     uint32_t remaining_size = file_inode.i_size;
     struct BlockBuffer block_buf; 
 
     for (int i = 0; i < 12; ++i) {
         if (remaining_size == 0) break;
-        if (file_inode.i_block[i] == 0) return -1; 
+        if (file_inode.i_block[i] == 0) break; 
 
+        read_blocks(&block_buf, file_inode.i_block[i], 1);
         uint32_t bytes_to_copy = (remaining_size > BLOCK_SIZE) ? BLOCK_SIZE : remaining_size;
         memcpy(buffer_ptr, block_buf.buf, bytes_to_copy);
 
@@ -682,14 +684,16 @@ int8_t read(struct EXT2DriverRequest request) {
         if (file_inode.i_block[12] == 0) return -1; 
 
         struct BlockBuffer indirect_block_buf;
+        read_blocks(&indirect_block_buf, file_inode.i_block[12], 1);
 
         uint32_t *indirect_pointers = (uint32_t *)indirect_block_buf.buf;
         const int pointers_per_block = BLOCK_SIZE / sizeof(uint32_t);
 
         for (int i = 0; i < pointers_per_block; ++i) {
             if (remaining_size == 0) break;
-            if (indirect_pointers[i] == 0) return -1;
+            if (indirect_pointers[i] == 0) break;
 
+            read_blocks(&block_buf, indirect_pointers[i], 1);
             uint32_t bytes_to_copy = (remaining_size > BLOCK_SIZE) ? BLOCK_SIZE : remaining_size;
             memcpy(buffer_ptr, block_buf.buf, bytes_to_copy);
 
@@ -700,7 +704,7 @@ int8_t read(struct EXT2DriverRequest request) {
 
     if (remaining_size > 0) return -1; 
 
-    request.bytes_read_or_written = file_inode.i_size;
+    request->bytes_read_or_written = file_inode.i_size;
     return 0; 
 }
 
@@ -722,6 +726,7 @@ int8_t read_directory(struct EXT2DriverRequest *request) {
     // Read direct blocks
     for (int i = 0; i < 12 && bytes_copied < size_to_read; i++) {
         if (dir_inode.i_block[i] == 0) break;
+        read_blocks(&block_buf, dir_inode.i_block[i], 1);
         uint32_t bytes_left = size_to_read - bytes_copied;
         uint32_t to_copy = (bytes_left > BLOCK_SIZE) ? BLOCK_SIZE : bytes_left;
         memcpy(buf_ptr, block_buf.buf, to_copy);

@@ -46,13 +46,6 @@ void kernel_setup(void)
     gdt_install_tss();
     set_tss_register();
 
-    struct BlockBuffer b;
-    for (int i = 0; i < 512; i++)
-        b.buf[i] = i % 16;
-    write_blocks(&b, 17, 1);
-    while (true)
-        ;
-
     // Allocate first 4 MiB virtual memory
     paging_allocate_user_page_frame(&_paging_kernel_page_directory, (uint8_t *)0);
     // Write shell into memory
@@ -64,7 +57,7 @@ void kernel_setup(void)
         .name_len = 5,
     };
 
-    read(request);
+    read(&request);
     // Set TSS $esp pointer and jump into shell
     set_tss_kernel_current_stack();
     kernel_execute_user_program((uint8_t *)0);

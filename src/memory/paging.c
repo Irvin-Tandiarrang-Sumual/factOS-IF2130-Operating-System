@@ -25,7 +25,7 @@ static struct PageManagerState page_manager_state = {
         [0]                            = true,
         [1 ... PAGE_FRAME_MAX_COUNT-1] = false
     },
-    // TODO: Initialize page manager state properly
+    .free_page_frame_count = PAGE_FRAME_MAX_COUNT - 1,
 };
 
 void update_page_directory_entry(
@@ -48,9 +48,12 @@ void flush_single_tlb(void *virtual_addr) {
 
 /* --- Memory Management --- */
 // TODO: Implement
-bool paging_allocate_check(uint32_t amount_pages) {
-    // TODO: Check whether requested amount is available
-    if (amount_pages > page_manager_state.free_page_frame_count) return false;
+bool paging_allocate_check(uint32_t amount_bytes) {
+    uint32_t required_pages = (amount_bytes + PAGE_FRAME_SIZE - 1) / PAGE_FRAME_SIZE;
+    if (required_pages == 0)
+        return true;
+    if (required_pages > page_manager_state.free_page_frame_count)
+        return false;
     return true;
 }
 
@@ -76,7 +79,8 @@ bool paging_allocate_user_page_frame(struct PageDirectory *page_dir, void *virtu
         }
     }
 
-    if (free_physical_frame_index == (uint32_t)-1) return (uint32_t)-1;
+    if (free_physical_frame_index == (uint32_t)-1)
+        return false;
 
     struct PageDirectoryEntryFlag user_flags = {
         .present_bit = 1, 
@@ -96,7 +100,6 @@ bool paging_allocate_user_page_frame(struct PageDirectory *page_dir, void *virtu
         user_flags
     );
 
-    return free_physical_frame_index;
     return true;
 }
 
