@@ -39,12 +39,6 @@ static char *ks_strncpy(char *dst, const char *src, int n) {
     for (; i < n; ++i) dst[i] = 0;
     return dst;
 }
-static char *ks_strcat(char *dst, const char *src) {
-    char *p = dst;
-    while (*p) ++p;
-    while ((*p++ = *src++));
-    return dst;
-}
 static char *ks_strncat(char *dst, const char *src, int n) {
     char *p = dst;
     while (*p) ++p;
