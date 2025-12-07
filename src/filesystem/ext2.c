@@ -7,7 +7,7 @@
 #define SUPERBLOCK_LBA 1
 #define BGT_LBA 2
 #define ROOT_INODE_NO  1
-#define INODE_TABLE_START_LBA (BGT_LBA + 1) 
+#define INODE_TABLE_START_LBA (BGT_LBA + 1)
 
 static struct EXT2Superblock cached_sb;
 static struct EXT2BlockGroupDescriptorTable cached_bgdt;
@@ -15,88 +15,13 @@ static bool fs_initialized = false;
 static bool metadata_dirty = false;
 
 const uint8_t fs_signature[BLOCK_SIZE] = {
-    'C',
-    'o',
-    'u',
-    'r',
-    's',
-    'e',
-    ' ',
-    ' ',
-    ' ',
-    ' ',
-    ' ',
-    ' ',
-    ' ',
-    ' ',
-    ' ',
-    ' ',
-    'D',
-    'e',
-    's',
-    'i',
-    'g',
-    'n',
-    'e',
-    'd',
-    ' ',
-    'b',
-    'y',
-    ' ',
-    ' ',
-    ' ',
-    ' ',
-    ' ',
-    'L',
-    'a',
-    'b',
-    ' ',
-    'S',
-    'i',
-    's',
-    't',
-    'e',
-    'r',
-    ' ',
-    'I',
-    'T',
-    'B',
-    ' ',
-    ' ',
-    'M',
-    'a',
-    'd',
-    'e',
-    ' ',
-    'w',
-    'i',
-    't',
-    'h',
-    ' ',
-    '<',
-    '3',
-    ' ',
-    ' ',
-    ' ',
-    ' ',
-    '-',
-    '-',
-    '-',
-    '-',
-    '-',
-    '-',
-    '-',
-    '-',
-    '-',
-    '-',
-    '-',
-    '2',
-    '0',
-    '2',
-    '5',
-    '\n',
-    [BLOCK_SIZE - 2] = 'O',
-    [BLOCK_SIZE - 1] = 'k',
+    'C', 'o', 'u', 'r', 's', 'e', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ',  ' ',
+    'D', 'e', 's', 'i', 'g', 'n', 'e', 'd', ' ', 'b', 'y', ' ', ' ', ' ', ' ',  ' ',
+    'L', 'a', 'b', ' ', 'S', 'i', 's', 't', 'e', 'r', ' ', 'I', 'T', 'B', ' ',  ' ',
+    'M', 'a', 'd', 'e', ' ', 'w', 'i', 't', 'h', ' ', '<', '3', ' ', ' ', ' ',  ' ',
+    '-', '-', '-', '-', '-', '-', '-', '-', '-', '-', '-', '2', '0', '2', '5', '\n',
+    [BLOCK_SIZE-2] = 'O',
+    [BLOCK_SIZE-1] = 'k',
 };
 
 char *get_entry_name(void *entry) {
@@ -669,8 +594,9 @@ int8_t read(struct EXT2DriverRequest request) {
 
     for (int i = 0; i < 12; ++i) {
         if (remaining_size == 0) break;
-        if (file_inode.i_block[i] == 0) return -1; 
-
+        if (file_inode.i_block[i] == 0) return -1;
+        
+        read_blocks(&block_buf, file_inode.i_block[i], 1);
         uint32_t bytes_to_copy = (remaining_size > BLOCK_SIZE) ? BLOCK_SIZE : remaining_size;
         memcpy(buffer_ptr, block_buf.buf, bytes_to_copy);
 
@@ -682,14 +608,14 @@ int8_t read(struct EXT2DriverRequest request) {
         if (file_inode.i_block[12] == 0) return -1; 
 
         struct BlockBuffer indirect_block_buf;
-
+        read_blocks(&indirect_block_buf, file_inode.i_block[12], 1);
         uint32_t *indirect_pointers = (uint32_t *)indirect_block_buf.buf;
         const int pointers_per_block = BLOCK_SIZE / sizeof(uint32_t);
 
         for (int i = 0; i < pointers_per_block; ++i) {
             if (remaining_size == 0) break;
             if (indirect_pointers[i] == 0) return -1;
-
+            read_blocks(&block_buf, indirect_pointers[i], 1);
             uint32_t bytes_to_copy = (remaining_size > BLOCK_SIZE) ? BLOCK_SIZE : remaining_size;
             memcpy(buffer_ptr, block_buf.buf, bytes_to_copy);
 
@@ -724,6 +650,7 @@ int8_t read_directory(struct EXT2DriverRequest *request) {
         if (dir_inode.i_block[i] == 0) break;
         uint32_t bytes_left = size_to_read - bytes_copied;
         uint32_t to_copy = (bytes_left > BLOCK_SIZE) ? BLOCK_SIZE : bytes_left;
+        read_blocks(&block_buf, dir_inode.i_block[i], 1);
         memcpy(buf_ptr, block_buf.buf, to_copy);
 
         buf_ptr += to_copy;
