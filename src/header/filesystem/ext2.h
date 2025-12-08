@@ -5,7 +5,6 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include "../stdlib/string.h"
 
 
 /* -- IF2130 File System constants -- */
@@ -19,7 +18,12 @@
 #define INODES_TABLE_BLOCK_COUNT 16u 
 #define INODES_PER_GROUP (INODES_PER_TABLE * INODES_TABLE_BLOCK_COUNT) // number of inodes per group
 
-
+/* -- Indirect block constants -- */
+#define BLOCK_POINTERS_PER_BLOCK (BLOCK_SIZE / sizeof(uint32_t)) // 512/4 = 128 pointers per block
+#define DIRECT_BLOCK_COUNT 12
+#define SINGLE_INDIRECT_INDEX 12
+#define DOUBLE_INDIRECT_INDEX 13
+#define TRIPLE_INDIRECT_INDEX 14
 
 /**
  * inodes constant 
@@ -45,16 +49,17 @@
  * EXT2DriverRequest
  * Derived dand modified from FAT32DriverRequest legacy IF2130 OS 
  */
-typedef struct EXT2DriverRequest
+struct EXT2DriverRequest
 {
     void *buf; 
     char *name; 
     uint8_t name_len; 
     uint32_t parent_inode; 
     uint32_t buffer_size; 
+
     bool is_directory; 
-    uint32_t bytes_read_or_written; // Untuk menyimpan hasil operasi read/write
-}__attribute__((packed)) EXT2DriverRequest;
+    uint32_t bytes_read_or_written;
+}__attribute__((packed));
 
 /**
  * EXT2Superblock: 
@@ -157,18 +162,12 @@ struct EXT2BlockGroupDescriptorTable
  * Inode stands for index node, it is a data structure in a Unix-style file system that describes a file-system object such as a file or a directory.
  */
 
-typedef struct EXT2Inode
+struct EXT2Inode
 {
     uint16_t i_mode; // 16bit value indicating the file type and the access rights.
     uint32_t i_size; // 32bit value indicating the size of the file in bytes.
     uint32_t i_blocks; // 32bit value indicating the number of blocks used by the file.
-    uint16_t uid;             // User ID pemilik file
-    uint32_t atime;           // Waktu akses terakhir
-    uint32_t ctime;           // Waktu pembuatan
-    uint32_t mtime;           // Waktu modifikasi terakhir
-    uint32_t dtime;           // Waktu penghapusan
-    uint16_t gid;             // Group ID pemilik file
-    uint16_t links_count;     // Jumlah hard link
+
     /**
      * 15 x 32bit block numbers pointing to the blocks containing the data for this inode
      * 
@@ -184,7 +183,7 @@ typedef struct EXT2Inode
      */
     uint32_t i_block[15];
 
-}__attribute__((packed)) EXT2Inode;
+}__attribute__((packed));
 
 struct EXT2InodeTable
 {
@@ -198,7 +197,7 @@ struct EXT2InodeTable
  * - https://www.nongnu.org/ext2-doc/ext2.html#linked-directories
  */
 
-typedef struct EXT2DirectoryEntry
+struct EXT2DirectoryEntry
 {
     uint32_t inode; // 32bit value indicating the inode number of the file entry. A value of 0 indicate that the entry is not used.
     /**
@@ -212,15 +211,14 @@ typedef struct EXT2DirectoryEntry
     /**
      * 8bit value indicating the length of the file name.
      */
-    uint8_t name_len;
+    uint16_t name_len;
 
     /**
      * 8bit unsigned value used to indicate file type.
      */
     uint8_t file_type;
-    char name[];
 
-}__attribute__((packed)) EXT2DirectoryEntry;
+}__attribute__((packed));
 
 /**
  *  REGULAR function
@@ -380,7 +378,7 @@ void deallocate_blocks(void *loc, uint32_t blocks);
  * @param bgd_loaded whether bgd is loaded or not
  * @return new last bgd
  */
-uint32_t deallocate_block(uint32_t *locations, uint32_t blocks, struct BlockBuffer *bitmap, uint32_t depth, uint32_t *last_bgd, bool bgd_loaded);
+uint32_t deallocate_block(uint32_t *locations, uint32_t blocks, struct BlockBuffer *bitmap, uint32_t depth, uint32_t *last_bgd, bool *bgd_loaded);
 
 /**
  * @brief write node->block in the given node, will allocate
@@ -401,79 +399,15 @@ void allocate_node_blocks(void *ptr, struct EXT2Inode *node, uint32_t prefered_b
  */
 void sync_node(struct EXT2Inode *node, uint32_t inode);
 
-/**
- * @brief Membaca struktur inode dari disk.
- * @param inode_num Nomor inode (mulai dari 1).
- * @param inode_buf Buffer untuk menyimpan hasil baca.
- * @return true jika berhasil, false jika tidak.
- */
-bool read_inode(uint32_t inode_num, struct EXT2Inode* inode_buf);
+uint32_t get_physical_block(struct EXT2Inode *node, uint32_t logical_block);
+uint32_t allocate_single_block(uint32_t preferred_bgd);
+uint32_t allocate_indirect_blocks(struct EXT2Inode *node, uint8_t *data, uint32_t logical_start, uint32_t blocks_count,uint32_t depth, uint32_t indirect_block_addr, uint32_t preferred_bgd);
+void deallocate_indirect_blocks(uint32_t indirect_block_addr, uint32_t depth, struct BlockBuffer *bitmap, uint32_t *last_bgd, bool *bgd_loaded);
 
-/**
- * @brief Menulis struktur inode ke disk.
- * @param inode_num Nomor inode (mulai dari 1).
- * @param inode_buf Buffer berisi data inode yang akan ditulis.
- * @return true jika berhasil, false jika tidak.
- */
-bool write_inode(uint32_t inode_num, const struct EXT2Inode* inode_buf);
-
-/**
- * @brief Mencari entry direktori berdasarkan nama.
- * @param parent_inode_num Nomor inode direktori induk.
- * @param name Nama entry yang dicari.
- * @param name_len Panjang nama.
- * @param result_entry Buffer untuk menyimpan hasil jika ditemukan.
- * @return true jika ditemukan, false jika tidak.
- */
-bool find_entry_in_directory(uint32_t parent_inode_num, const char* name, uint8_t name_len, struct EXT2DirectoryEntry* result_entry);
-
-/**
- * @brief Mencari dan mengalokasikan inode kosong.
- * @return Nomor inode yang dialokasikan (mulai dari 1), atau 0 jika gagal.
- */
-uint32_t allocate_inode(void);
-
-/**
- * @brief Membebaskan inode.
- * @param inode_num Nomor inode yang akan dibebaskan.
- * @return true jika berhasil, false jika tidak.
- */
-bool free_inode(uint32_t inode_num);
-
-/**
- * @brief Mencari dan mengalokasikan blok data kosong.
- * @return Nomor blok (LBA) yang dialokasikan, atau 0 jika gagal.
- */
-uint32_t allocate_block(void);
-
-/**
- * @brief Membebaskan blok data.
- * @param block_num Nomor blok (LBA) yang akan dibebaskan.
- * @return true jika berhasil, false jika tidak.
- */
-bool free_block(uint32_t block_num);
-
-/**
- * @brief Menambahkan entry direktori baru ke direktori induk.
- * @param parent_inode_num Nomor inode direktori induk.
- * @param child_inode_num Nomor inode file/direktori baru.
- * @param name Nama file/direktori baru.
- * @param name_len Panjang nama.
- * @param file_type Tipe file (EXT2_FT...).
- * @return true jika berhasil, false jika tidak (misal: tidak ada ruang).
- */
-bool add_directory_entry(uint32_t parent_inode_num, uint32_t child_inode_num, const char* name, uint8_t name_len, uint8_t file_type);
-
-/**
- * @brief Menghitung jumlah blok filesystem (BLOCK_SIZE) yang dibutuhkan untuk ukuran byte tertentu.
- * @param size_bytes Ukuran data dalam byte.
- * @return Jumlah blok yang dibutuhkan.
- */
-uint32_t calculate_blocks_needed(uint32_t size_bytes);
-
-/**
- * @brief Menulis cache metadata (Superblock & BGDT) ke disk jika ada perubahan.
- */
-void sync_filesystem_metadata(void);
+// ============================== HELPERS ========================================
+struct EXT2Inode get_inode(uint32_t inode);
+uint32_t find_free_bit(struct BlockBuffer *bitmap);
+void set_bit(struct BlockBuffer *bitmap, uint32_t bit_index, bool value);
+int get_block_level(uint32_t blocks_needed);
 
 #endif
