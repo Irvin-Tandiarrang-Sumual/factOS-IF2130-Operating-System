@@ -48,18 +48,14 @@ void flush_single_tlb(void *virtual_addr) {
 
 /* --- Memory Management --- */
 // TODO: Implement
-bool paging_allocate_check(uint32_t amount_bytes) {
-    uint32_t required_pages = (amount_bytes + PAGE_FRAME_SIZE - 1) / PAGE_FRAME_SIZE;
-    if (required_pages == 0)
-        return true;
-    if (required_pages > page_manager_state.free_page_frame_count)
-        return false;
-    return true;
+bool paging_allocate_check(uint32_t amount) {
+    uint32_t required_pages = (amount + PAGE_FRAME_SIZE - 1) / PAGE_FRAME_SIZE;
+    return page_manager_state.free_page_frame_count >= required_pages;
 }
 
 
 bool paging_allocate_user_page_frame(struct PageDirectory *page_dir, void *virtual_addr) {
-    /**
+    /*
      * TODO: Find free physical frame and map virtual frame into it
      * - Find free physical frame in page_manager_state.page_frame_map[] using any strategies
      * - Mark page_manager_state.page_frame_map[]
@@ -68,36 +64,38 @@ bool paging_allocate_user_page_frame(struct PageDirectory *page_dir, void *virtu
      *     > write bit      true
      *     > user bit       true
      *     > pagesize 4 mb  true
-     */
-    uint32_t free_physical_frame_index = (uint32_t)-1; 
-    for (int i=1; i<PAGE_FRAME_MAX_COUNT; i++) { 
+     */ 
+    uint32_t physical_frame_index = 0;
+    bool found = false;
+    for (uint32_t i = 0; i < PAGE_FRAME_MAX_COUNT; i++) {
         if (!page_manager_state.page_frame_map[i]) {
-            page_manager_state.page_frame_map[i] = true;
-            page_manager_state.free_page_frame_count--;
-            free_physical_frame_index = i;
+            physical_frame_index = i;
+            found = true;
             break;
         }
     }
 
-    if (free_physical_frame_index == (uint32_t)-1)
-        return false;
+    if (!found) return false;
 
-    struct PageDirectoryEntryFlag user_flags = {
-        .present_bit = 1, 
-        .write_bit = 1, 
-        .user_supervisor_bit = 1, 
+    page_manager_state.page_frame_map[physical_frame_index] = true;
+    page_manager_state.free_page_frame_count--;
+
+    struct PageDirectoryEntryFlag flag = {
+        .present_bit = 1,
+        .write_bit = 1,
+        .user_supervisor_bit = 1,
+        .use_pagesize_4_mb = 1,
         .pwt_bit = 0,
         .pcd_bit = 0,
-        .accessed_bit = 0,      
-        .dirty_bit = 0,         
-        .use_pagesize_4_mb = 1, 
+        .accessed_bit = 0,
+        .dirty_bit = 0
     };
 
-    update_page_directory_entry (
+    update_page_directory_entry(
         page_dir,
-        (void *) (free_physical_frame_index * PAGE_FRAME_SIZE),
+        (void*)(physical_frame_index * PAGE_FRAME_SIZE),
         virtual_addr,
-        user_flags
+        flag
     );
 
     return true;
@@ -110,29 +108,16 @@ bool paging_free_user_page_frame(struct PageDirectory *page_dir, void *virtual_a
      * - Remove the entry by setting it into 0
      */
     uint32_t page_index = ((uint32_t) virtual_addr >> 22) & 0x3FF;
+    if (page_dir->table[page_index].flag.present_bit == 0) return false;
 
-    if (!page_dir->table[page_index].flag.present_bit) {
-        return false; 
-    }
+    uint32_t physical_frame_index = page_dir->table[page_index].lower_address;
+    
+    page_manager_state.page_frame_map[physical_frame_index] = false;
+    page_manager_state.free_page_frame_count++;
 
-    uint32_t physical_frame_address = (page_dir->table[page_index].lower_address << 22); 
-    uint32_t physical_frame_index = physical_frame_address / PAGE_FRAME_SIZE;
-
-    if (physical_frame_index < PAGE_FRAME_MAX_COUNT && page_manager_state.page_frame_map[physical_frame_index]) {
-        page_manager_state.page_frame_map[physical_frame_index] = false;
-        page_manager_state.free_page_frame_count++;
-
-        struct PageDirectoryEntryFlag flags_not_present = {0}; 
-        flags_not_present.use_pagesize_4_mb = 1; 
-
-        update_page_directory_entry(
-            page_dir,
-            0,
-            virtual_addr,
-            flags_not_present
-        );
-        return true;
-    }
-    return false;
+    struct PageDirectoryEntryFlag flag = {0};
+    update_page_directory_entry(page_dir, 0, virtual_addr, flag);
+    
+    return true;
 }
 

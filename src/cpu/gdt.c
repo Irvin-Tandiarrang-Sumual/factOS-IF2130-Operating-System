@@ -79,6 +79,8 @@ struct GlobalDescriptorTable global_descriptor_table = {
             .base_low = 0,
             .non_system = 0, // S bit
             .type_bit = 0x9,
+            .dpl = 0,
+            .present = 1,
             .long_mode = 0,   // L bit
             .granularity = 0, // G bit
         },

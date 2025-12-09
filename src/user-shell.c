@@ -7,7 +7,7 @@
 #define READ_BUF_SIZE (BLOCK_SIZE * BLOCK_COUNT)
 #define MAX_PATH_LEN 256
 #define MAX_NAME_LEN 255
-#define ROOT_DIR_INODE 1
+#define ROOT_DIR_INODE 2
 
 typedef struct {
     char *data;
@@ -568,7 +568,15 @@ int main(void) {
             if (c == 0) continue;
             if (c == '\r') continue;
             if (c == '\n') { line[pos] = 0; k_putc('\n'); break; }
-            if (c == 8 || c == 127) { if (pos > 0) { --pos; /* backspace not erasing on screen */ } continue; }
+            if (c == 8 || c == 127) { 
+                if (pos > 0) { 
+                    --pos;
+                    k_putc('\b');
+                    k_putc(' ');
+                    k_putc('\b');
+                } 
+                continue; 
+            }
             if (pos + 1 < (int)sizeof line) { line[pos++] = c; k_putc(c); }
         }
         char *cmdline = trim(line);

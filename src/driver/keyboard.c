@@ -1,6 +1,7 @@
 #include "header/driver/keyboard.h"
 #include "header/cpu/portio.h"
 #include "header/stdlib/string.h"
+#include "header/text/framebuffer.h"
 
 const char keyboard_scancode_1_to_ascii_map[256] = {
       0, 0x1B, '1', '2', '3', '4', '5', '6',  '7', '8', '9',  '0',  '-', '=', '\b', '\t',
@@ -140,6 +141,8 @@ void keyboard_process_scancode(uint8_t scancode) {
                         mapped_char = 3; // Ctrl+C (ETX)
                     }
                 }
+                // Debug: Print char to top right
+                framebuffer_write(0, 78, mapped_char, 0xA, 0); 
                 add_to_buffer(mapped_char);
                 keyboard_state.keyboard_buffer = mapped_char;
             }
@@ -151,4 +154,12 @@ void keyboard_isr(void) {
     uint8_t scancode = in(KEYBOARD_DATA_PORT);
     keyboard_process_scancode(scancode);
     pic_ack(IRQ_KEYBOARD);
+}
+
+char keyboard_read_char(void) {
+    char c = 0;
+    while (!c) {
+        get_keyboard_buffer(&c);
+    }
+    return c;
 }

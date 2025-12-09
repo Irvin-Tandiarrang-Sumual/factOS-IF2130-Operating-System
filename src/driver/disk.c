@@ -15,7 +15,7 @@ static bool ATA_check_error() {
 }
 
 void read_blocks(void *ptr, uint32_t logical_block_address, uint8_t block_count) {
-    if (ptr == NULL || block_count == 0) {
+    if (block_count == 0) {
         return;
     }
 
@@ -40,7 +40,7 @@ void read_blocks(void *ptr, uint32_t logical_block_address, uint8_t block_count)
 }
 
 void write_blocks(const void *ptr, uint32_t logical_block_address, uint8_t block_count) {
-    if (ptr == NULL || block_count == 0) {
+    if (block_count == 0) {
         return;
     }
 

@@ -63,6 +63,9 @@ void main_interrupt_handler(struct InterruptFrame frame)
     case PIC1_OFFSET + IRQ_KEYBOARD:
         keyboard_isr();
         break;
+    case 0x30:
+        syscall(frame);
+        break;
     default:
         break;
     }
@@ -84,26 +87,35 @@ void set_tss_kernel_current_stack(void)
 
 void puts(const char* str, uint32_t len, uint8_t fg_color) {
     for (uint32_t i = 0; i < len; i++) {
-        // Kalau ketemu newline
-        if (str[i] == '\n') {
+        char c = str[i];
+        if (c == '\n') {
             currentRow++;
             currentCol = 0;
-            continue;
+        } else if (c == '\b') {
+            if (currentCol > 0) currentCol--;
+        } else if (c == '\t') {
+            do {
+                framebuffer_write(currentRow, currentCol, ' ', fg_color, 0);
+                currentCol++;
+            } while ((currentCol % 4) != 0 && currentCol < FRAMEBUFFER_WIDTH);
+        } else if (c == '\r') {
+            currentCol = 0;
+        } else {
+            framebuffer_write(currentRow, currentCol, c, fg_color, 0);
+            currentCol++;
         }
-        framebuffer_write(currentRow, currentCol, str[i], fg_color, 0x0); // BG = hitam
-        currentCol++;
-        // Kalau udah sampai ujung kanan
+
         if (currentCol >= FRAMEBUFFER_WIDTH) {
             currentCol = 0;
             currentRow++;
         }
-        // Kalau udah sampai bawah layar
         if (currentRow >= FRAMEBUFFER_HEIGHT) {
             framebuffer_clear();
             currentRow = 0;
             currentCol = 0;
         }
     }
+    framebuffer_set_cursor(currentRow, currentCol);
 }
 
 

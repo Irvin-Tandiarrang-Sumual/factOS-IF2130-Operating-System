@@ -6,7 +6,7 @@
 
 #define SUPERBLOCK_LBA 1
 #define BGT_LBA 2
-#define ROOT_INODE_NO  1
+#define ROOT_INODE_NO  2
 #define INODE_TABLE_START_LBA (BGT_LBA + 1) 
 
 static struct EXT2Superblock cached_sb;
@@ -104,11 +104,16 @@ void create_ext2(void) {
     cached_sb.s_blocks_count = BLOCKS_PER_GROUP * GROUPS_COUNT;
     cached_sb.s_r_blocks_count = 0;
     cached_sb.s_first_data_block = 1;
-    cached_sb.s_first_ino = 1;
+    cached_sb.s_log_block_size = 0; // 1024 bytes, but we use 512 bytes (non-standard)
+    cached_sb.s_log_frag_size = 0;
+    cached_sb.s_first_ino = 11;
+    cached_sb.s_inode_size = sizeof(struct EXT2Inode);
     cached_sb.s_blocks_per_group = BLOCKS_PER_GROUP;
     cached_sb.s_frags_per_group = BLOCKS_PER_GROUP;
     cached_sb.s_inodes_per_group = INODES_PER_GROUP;
     cached_sb.s_magic = EXT2_SUPER_MAGIC;
+    cached_sb.s_rev_level = 1; // Dynamic revision
+    cached_sb.s_feature_incompat = 0x0002; // EXT2_FEATURE_INCOMPAT_FILETYPE
 
     for (uint32_t i = 0; i < GROUPS_COUNT; i++) {
         uint32_t group_base = i * BLOCKS_PER_GROUP;
@@ -152,7 +157,18 @@ void create_ext2(void) {
         }
 
         write_blocks(&block_bitmap, cached_bgdt.table[i].bg_block_bitmap, 1);
-        write_blocks(&generic_buffer, cached_bgdt.table[i].bg_inode_bitmap, 1);
+        
+        struct BlockBuffer inode_bitmap;
+        memset(&inode_bitmap, 0, BLOCK_SIZE);
+        if (i == 0) {
+            set_bit(&inode_bitmap, 0, true); // Inode 1 reserved
+            for (int k = 2; k < 10; k++) { // Inodes 3-10 reserved (indices 2-9)
+                 set_bit(&inode_bitmap, k, true);
+            }
+            cached_bgdt.table[i].bg_free_inodes_count -= 9;
+        }
+        write_blocks(&inode_bitmap, cached_bgdt.table[i].bg_inode_bitmap, 1);
+
         for (uint32_t j = 0; j < INODES_TABLE_BLOCK_COUNT; j++) {
             write_blocks(&generic_buffer, cached_bgdt.table[i].bg_inode_table + j, 1);
         }
@@ -169,12 +185,15 @@ void create_ext2(void) {
     sync_node(&root_inode, root_inode_idx);
 
     cached_bgdt.table[0].bg_used_dirs_count++;
-    cached_sb.s_free_inodes_count = (INODES_PER_GROUP * GROUPS_COUNT) - 1;
+    cached_sb.s_free_inodes_count = 0;
+    for (uint32_t i = 0; i < GROUPS_COUNT; i++) {
+        cached_sb.s_free_inodes_count += cached_bgdt.table[i].bg_free_inodes_count;
+    }
+    
     cached_sb.s_free_blocks_count = 0;
     for (uint32_t i = 0; i < GROUPS_COUNT; i++) {
         cached_sb.s_free_blocks_count += cached_bgdt.table[i].bg_free_blocks_count;
     }
-    cached_sb.s_free_blocks_count -= 1; 
     
     write_blocks(&cached_sb, 1, 1);
     write_blocks(&cached_bgdt, 2, 1);

@@ -32,6 +32,8 @@
  */
 extern const char keyboard_scancode_1_to_ascii_map[256];
 
+char keyboard_read_char(void);
+
 /**
  * KeyboardDriverState - Contain all driver states
  *

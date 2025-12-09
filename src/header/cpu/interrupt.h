@@ -90,8 +90,8 @@ struct CPURegister
     } __attribute__((packed)) index;
     struct
     {
-        uint32_t esp;
         uint32_t ebp;
+        uint32_t esp;
     } __attribute__((packed)) stack;
     struct
     {
@@ -148,6 +148,8 @@ struct InterruptFrame
 // Activate PIC mask for keyboard only
 void activate_keyboard_interrupt(void);
 
+void syscall(struct InterruptFrame frame);
+
 // I/O port wait, around 1-4 microsecond, for I/O synchronization purpose
 void io_wait(void);
 
@@ -156,6 +158,9 @@ void pic_ack(uint8_t irq);
 
 // Shift PIC interrupt number to PIC1_OFFSET and PIC2_OFFSET (master and slave)
 void pic_remap(void);
+
+// Set TSS kernel stack to current ESP
+void set_tss_kernel_current_stack(void);
 
 /**
  * Main interrupt handler when any interrupt / exception is raised.
