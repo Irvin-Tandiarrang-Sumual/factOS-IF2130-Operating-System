@@ -147,6 +147,14 @@ void keyboard_process_scancode(uint8_t scancode) {
     }
 }
 
+char keyboard_read_char(void) {
+    char c = 0;
+    while (!c) {
+        get_keyboard_buffer(&c);
+    }
+    return c;
+}
+
 void keyboard_isr(void) {
     uint8_t scancode = in(KEYBOARD_DATA_PORT);
     keyboard_process_scancode(scancode);

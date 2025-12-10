@@ -1,7 +1,7 @@
 #ifndef _EXT2_H
 #define _EXT2_H
 
-#include "../driver/disk.h"
+#include "header/driver/disk.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -19,7 +19,7 @@
 #define INODES_PER_GROUP (INODES_PER_TABLE * INODES_TABLE_BLOCK_COUNT) // number of inodes per group
 
 /* -- Indirect block constants -- */
-#define BLOCK_POINTERS_PER_BLOCK (BLOCK_SIZE / sizeof(uint32_t)) // 512/4 = 128 pointers per block
+#define BLOCK_POINTERS_PER_BLOCK (BLOCK_SIZE / sizeof(uint32_t)) 
 #define DIRECT_BLOCK_COUNT 12
 #define SINGLE_INDIRECT_INDEX 12
 #define DOUBLE_INDIRECT_INDEX 13
@@ -399,15 +399,74 @@ void allocate_node_blocks(void *ptr, struct EXT2Inode *node, uint32_t prefered_b
  */
 void sync_node(struct EXT2Inode *node, uint32_t inode);
 
+/**
+ * @brief get physical block from logical block
+ * @param node pointer of inode
+ * @param logical_block logical block index
+ * @return physical block index, UINT32_MAX if not found
+ */
 uint32_t get_physical_block(struct EXT2Inode *node, uint32_t logical_block);
+
+/**
+ * @brief allocate a single data block
+ * @param preferred_bgd preferred block group for allocation
+ * @return allocated block number, or 0 if no space
+ */
 uint32_t allocate_single_block(uint32_t preferred_bgd);
-uint32_t allocate_indirect_blocks(struct EXT2Inode *node, uint8_t *data, uint32_t logical_start, uint32_t blocks_count,uint32_t depth, uint32_t indirect_block_addr, uint32_t preferred_bgd);
+
+/**
+ * @brief allocate indirect blocks recursively
+ * @param node pointer to inode
+ * @param data pointer to data buffer
+ * @param logical_start starting logical block index
+ * @param blocks_count number of blocks to allocate
+ * @param depth indirect level (1=single, 2=double, 3=triple)
+ * @param indirect_block_addr address of indirect block to populate
+ * @param preferred_bgd preferred block group
+ * @return number of blocks successfully allocated
+ */
+uint32_t allocate_indirect_blocks(struct EXT2Inode *node, uint8_t *data, uint32_t logical_start, uint32_t blocks_count, uint32_t depth, uint32_t indirect_block_addr, uint32_t preferred_bgd);
+
+/**
+ * @brief deallocate indirect blocks recursively
+ * @param indirect_block_addr address of the indirect block
+ * @param depth depth level (1=single, 2=double, 3=triple)
+ * @param bitmap block bitmap buffer
+ * @param last_bgd pointer to last block group index
+ * @param bgd_loaded pointer to bitmap loaded flag
+ */
 void deallocate_indirect_blocks(uint32_t indirect_block_addr, uint32_t depth, struct BlockBuffer *bitmap, uint32_t *last_bgd, bool *bgd_loaded);
 
+
 // ============================== HELPERS ========================================
+
+/**
+ * @brief get inode from inode index
+ * @param inode inode index
+ * @return inode structure
+ */
 struct EXT2Inode get_inode(uint32_t inode);
+
+/**
+ * @brief find a free bit in the bitmap
+ * @param bitmap pointer of bitmap
+ * @return index of free bit, UINT32_MAX if not found
+ */
 uint32_t find_free_bit(struct BlockBuffer *bitmap);
+
+/**
+ * @brief set a bit in the bitmap
+ * @param bitmap pointer of bitmap
+ * @param bit_index index of the bit
+ * @param value value to set
+ */
 void set_bit(struct BlockBuffer *bitmap, uint32_t bit_index, bool value);
+
+/**
+ * @brief get block level based on blocks needed
+ * @param blocks_needed number of blocks needed
+ * @return block level: 0 = direct, 1 = single indirect, 2 = double indirect
+ */
 int get_block_level(uint32_t blocks_needed);
 
 #endif
