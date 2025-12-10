@@ -66,6 +66,8 @@ void get_keyboard_buffer(char *buf);
  */
 void keyboard_isr(void);
 
+char keyboard_read_char(void);
+
 void keyboard_process_scancode(uint8_t scancode);
 
 #endif

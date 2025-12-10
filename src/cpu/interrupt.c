@@ -113,7 +113,12 @@ void syscall(struct InterruptFrame frame) {
     switch (frame.cpu.general.eax) {
         case 0:
             *((int8_t*) frame.cpu.general.ecx) = read(
-                *(struct EXT2DriverRequest*) frame.cpu.general.ebx
+                (struct EXT2DriverRequest*) frame.cpu.general.ebx
+            );
+            break;
+        case 1:
+            *((int8_t*) frame.cpu.general.ecx) = read_directory(
+                (struct EXT2DriverRequest*) frame.cpu.general.ebx
             );
             break;
         case 4:
