@@ -14,10 +14,8 @@ uint8_t *file_buffer;
 uint8_t *read_buffer;
 bool is_replace = false;
 
-void read_blocks(void *ptr, uint32_t logical_block_address, uint8_t block_count)
-{
-    for (int i = 0; i < block_count; i++)
-    {
+void read_blocks(void *ptr, uint32_t logical_block_address, uint8_t block_count) {
+    for (int i = 0; i < block_count; i++) {
         memcpy(
             (uint8_t *)ptr + BLOCK_SIZE * i,
             image_storage + BLOCK_SIZE * (logical_block_address + i),
@@ -25,10 +23,8 @@ void read_blocks(void *ptr, uint32_t logical_block_address, uint8_t block_count)
     }
 }
 
-void write_blocks(const void *ptr, uint32_t logical_block_address, uint8_t block_count)
-{
-    for (int i = 0; i < block_count; i++)
-    {
+void write_blocks(const void *ptr, uint32_t logical_block_address, uint8_t block_count) {
+    for (int i = 0; i < block_count; i++) {
         memcpy(
             image_storage + BLOCK_SIZE * (logical_block_address + i),
             (uint8_t *)ptr + BLOCK_SIZE * i,
@@ -36,16 +32,13 @@ void write_blocks(const void *ptr, uint32_t logical_block_address, uint8_t block
     }
 }
 
-int main(int argc, char *argv[])
-{
-    if (argc < 4)
-    {
+int main(int argc, char *argv[]) {
+    if (argc < 4) {
         fprintf(stderr, "inserter: ./inserter <file to insert> <parent cluster index> <storage>\n");
         exit(1);
     }
 
-    if (argc > 4 && strcmp(argv[4], "--replace") == 0)
-    {
+    if (argc > 4 && strcmp(argv[4], "--replace") == 0) {
         is_replace = true;
     }
 
@@ -60,10 +53,8 @@ int main(int argc, char *argv[])
     // Read target file, assuming file is less than 4 MiB
     FILE *fptr_target = fopen(argv[1], "rb");
     size_t filesize = 0;
-    if (fptr_target == NULL)
-        filesize = 0;
-    else
-    {
+    if (fptr_target == NULL) filesize = 0;
+    else {
         fread(file_buffer, DISK_SIZE * 1024 * 1024, 1, fptr_target);
         fseek(fptr_target, 0, SEEK_END);
         filesize = ftell(fptr_target);
@@ -76,10 +67,8 @@ int main(int argc, char *argv[])
     // EXT2 operations
     initialize_filesystem_ext2();
     char *name = strrchr(argv[1], '/');
-    if (name)
-        name++;
-    else
-        name = argv[1];
+    if (name) name++;
+    else name = argv[1];
     uint8_t filename_length = (uint8_t)strlen(name);
     struct EXT2DriverRequest request;
     struct EXT2DriverRequest reqread;
