@@ -2,133 +2,168 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+#include <stdbool.h>
 
 #include "header/filesystem/ext2.h"
 #include "header/driver/disk.h"
 #include "header/stdlib/string.h"
 
-#define DISK_SIZE 4
-// Global variable
-uint8_t *image_storage;
-uint8_t *file_buffer;
-uint8_t *read_buffer;
-bool is_replace = false;
+// Define disk size constants
+#define DISK_SIZE_MB 4
+#define DISK_SIZE_BYTES (DISK_SIZE_MB * 1024 * 1024)
 
+// Global buffers for disk image manipulation
+uint8_t *disk_image_data;
+uint8_t *source_file_data;
+uint8_t *verification_buffer;
+bool replace_existing = false;
+
+/**
+ * Emulates reading blocks from the disk image in memory.
+ * This function is called by the filesystem driver to read data.
+ */
 void read_blocks(void *ptr, uint32_t logical_block_address, uint8_t block_count) {
     for (int i = 0; i < block_count; i++) {
         memcpy(
             (uint8_t *)ptr + BLOCK_SIZE * i,
-            image_storage + BLOCK_SIZE * (logical_block_address + i),
-            BLOCK_SIZE);
+            disk_image_data + BLOCK_SIZE * (logical_block_address + i),
+            BLOCK_SIZE
+        );
     }
 }
 
+/**
+ * Emulates writing blocks to the disk image in memory.
+ * This function is called by the filesystem driver to write data.
+ */
 void write_blocks(const void *ptr, uint32_t logical_block_address, uint8_t block_count) {
     for (int i = 0; i < block_count; i++) {
         memcpy(
-            image_storage + BLOCK_SIZE * (logical_block_address + i),
+            disk_image_data + BLOCK_SIZE * (logical_block_address + i),
             (uint8_t *)ptr + BLOCK_SIZE * i,
-            BLOCK_SIZE);
+            BLOCK_SIZE
+        );
     }
 }
 
 int main(int argc, char *argv[]) {
+    // Validate command line arguments
     if (argc < 4) {
-        fprintf(stderr, "inserter: ./inserter <file to insert> <parent cluster index> <storage>\n");
-        exit(1);
+        fprintf(stderr, "Usage: %s <source_file> <parent_inode_index> <disk_image> [--replace]\n", argv[0]);
+        return 1;
     }
 
+    // Check for optional replace flag
     if (argc > 4 && strcmp(argv[4], "--replace") == 0) {
-        is_replace = true;
+        replace_existing = true;
     }
 
-    // Read storage into memory, requiring 4 MB memory
-    image_storage = malloc(DISK_SIZE * 1024 * 1024);
-    file_buffer = malloc(DISK_SIZE * 1024 * 1024);
-    read_buffer = malloc(DISK_SIZE * 1024 * 1024);
-    FILE *fptr = fopen(argv[3], "rb");
-    fread(image_storage, DISK_SIZE * 1024 * 1024, 1, fptr);
-    fclose(fptr);
+    // Allocate memory for buffers
+    disk_image_data = malloc(DISK_SIZE_BYTES);
+    source_file_data = malloc(DISK_SIZE_BYTES);
+    verification_buffer = malloc(DISK_SIZE_BYTES);
 
-    // Read target file, assuming file is less than 4 MiB
-    FILE *fptr_target = fopen(argv[1], "rb");
-    size_t filesize = 0;
-    if (fptr_target == NULL) filesize = 0;
-    else {
-        fread(file_buffer, DISK_SIZE * 1024 * 1024, 1, fptr_target);
-        fseek(fptr_target, 0, SEEK_END);
-        filesize = ftell(fptr_target);
-        fclose(fptr_target);
+    if (!disk_image_data || !source_file_data || !verification_buffer) {
+        fprintf(stderr, "Memory allocation failed.\n");
+        return 1;
     }
 
-    printf("Filename : %s\n", argv[1]);
-    printf("Filesize : %ld bytes\n", filesize);
+    // Load the disk image into memory
+    FILE *disk_file = fopen(argv[3], "rb");
+    if (!disk_file) {
+        fprintf(stderr, "Failed to open disk image: %s\n", argv[3]);
+        return 1;
+    }
+    fread(disk_image_data, DISK_SIZE_BYTES, 1, disk_file);
+    fclose(disk_file);
 
-    // EXT2 operations
+    // Load the source file to be inserted
+    FILE *src_file = fopen(argv[1], "rb");
+    size_t src_filesize = 0;
+    if (src_file != NULL) {
+        fread(source_file_data, DISK_SIZE_BYTES, 1, src_file);
+        fseek(src_file, 0, SEEK_END);
+        src_filesize = ftell(src_file);
+        fclose(src_file);
+    }
+
+    printf("Inserting File : %s\n", argv[1]);
+    printf("Size           : %ld bytes\n", src_filesize);
+
+    // Initialize filesystem driver
     initialize_filesystem_ext2();
-    char *name = strrchr(argv[1], '/');
-    if (name) name++;
-    else name = argv[1];
-    uint8_t filename_length = (uint8_t)strlen(name);
-    struct EXT2DriverRequest request;
-    struct EXT2DriverRequest reqread;
-    printf("Filename       : %s\n", name);
-    printf("Filename length: %d\n", filename_length);
 
-    request.buf = file_buffer;
-    request.buffer_size = filesize;
-    request.name = name;
-    request.name_len = filename_length;
-    request.is_directory = false;
-    sscanf(argv[2], "%u", &request.parent_inode);
+    // Extract filename from path (e.g., "folder/file.txt" -> "file.txt")
+    char *filename = strrchr(argv[1], '/');
+    filename = (filename) ? filename + 1 : argv[1];
+    uint8_t name_len = (uint8_t)strlen(filename);
 
-    reqread = request;
-    reqread.buf = read_buffer;
-    int retcode = read(&reqread);
-    if (retcode == 0)
-    {
-        bool same = true;
-        for (uint32_t i = 0; i < filesize; i++)
-        {
-            if (read_buffer[i] != file_buffer[i])
-            {
-                printf("not same\n");
-                same = false;
+    printf("Target Name    : %s\n", filename);
+
+    // Prepare write request
+    struct EXT2DriverRequest write_req;
+    write_req.buf = source_file_data;
+    write_req.buffer_size = src_filesize;
+    write_req.name = filename;
+    write_req.name_len = name_len;
+    write_req.is_directory = false;
+    sscanf(argv[2], "%u", &write_req.parent_inode);
+
+    // Optional: Check if file already exists and compare content
+    struct EXT2DriverRequest read_req = write_req;
+    read_req.buf = verification_buffer;
+    
+    // Note: read() takes struct by value
+    if (read(read_req) == 0) {
+        bool content_match = true;
+        for (uint32_t i = 0; i < src_filesize; i++) {
+            if (verification_buffer[i] != source_file_data[i]) {
+                content_match = false;
                 break;
             }
         }
-        if (same)
-        {
-            printf("same\n");
+        if (content_match) {
+            printf("File content matches existing file.\n");
+        } else {
+            printf("File exists but content differs.\n");
         }
     }
 
-    retcode = write(&request);
-    if (retcode == 1 && is_replace)
-    {
-        retcode = write(&request);
+    // Perform write operation
+    // Note: write() takes struct by pointer
+    int result = write(&write_req);
+    
+    // Retry with replace if needed and enabled
+    if (result == 1 && replace_existing) {
+        printf("File exists, replacing...\n");
+        // Note: delete() takes struct by value
+        int del_res = delete(write_req);
+        if (del_res == 0) {
+             result = write(&write_req); 
+        } else {
+            printf("Failed to delete existing file (Error: %d)\n", del_res);
+        }
     }
-    if (retcode == 0)
-        puts("Write success");
-    else if (retcode == 1)
-        puts("Error: File/folder name already exist");
-    else if (retcode == 2)
-        puts("Error: Invalid parent node index");
-    else if (retcode == 4)
-        puts("Error: Directory block is full");
-    else if (retcode == 5)
-        puts("Error: File name exceeds allowed length");
-    else
-        puts("Error: Unknown error");
 
-    // Write image in memory into original, overwrite them
-    fptr = fopen(argv[3], "wb");
-    fwrite(image_storage, DISK_SIZE * 1024 * 1024, 1, fptr);
-    fclose(fptr);
+    // Handle result codes
+    switch (result) {
+        case 0: puts("Success: File written to disk image."); break;
+        case 1: puts("Error: File already exists."); break;
+        case 2: puts("Error: Invalid parent inode."); break;
+        case 4: puts("Error: Storage full."); break;
+        case 5: puts("Error: Filename too long."); break;
+        default: printf("Error: Unknown error code %d\n", result); break;
+    }
 
-    free(image_storage);
-    free(read_buffer);
-    free(file_buffer);
+    // Save the modified disk image back to file
+    disk_file = fopen(argv[3], "wb");
+    fwrite(disk_image_data, DISK_SIZE_BYTES, 1, disk_file);
+    fclose(disk_file);
+
+    // Cleanup
+    free(disk_image_data);
+    free(source_file_data);
+    free(verification_buffer);
 
     return 0;
 }
