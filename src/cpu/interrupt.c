@@ -184,6 +184,16 @@ void syscall(struct InterruptFrame frame) {
             get_keyboard_buffer((char*) ebx);
             break;
 
+        // exit
+        case 5:
+            out16(0x604, 0x2000); // QEMU shutdown (older/virtualbox)
+            out(0xF4, 0x00);      // QEMU isa-debug-exit
+            out16(0xB004, 0x2000); // Bochs shutdown
+            while (1) {
+                __asm__ volatile("hlt");
+            }
+            break;
+
         case 6:
             puts(
                 (char*) ebx,
