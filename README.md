@@ -124,11 +124,11 @@ The factOS shell supports the following commands:
 > **Note:** Pipeline is supported, e.g.: `ls | grep txt`
 
 ## Screenshots
-**Main View**
-(image1.png)
+**Main View**   
+![Main View](image1.png)
 
-**Features Demo**
-(image2.png)
+**Features Demo**   
+![Features](image2.png)
 
 ## Project Structure
 ```
