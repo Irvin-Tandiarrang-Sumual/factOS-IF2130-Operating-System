@@ -24,7 +24,7 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     struct PageDirectory *pd = paging_create_new_page_directory();
     if (pd == NULL) return -1;
 
-    // 3. Switch to new page directory (save old one)
+    // 3. Switch to new page directory
     struct PageDirectory *prev_pd = paging_get_current_page_directory_addr();
     paging_use_page_directory(pd);
 
@@ -41,7 +41,7 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     }
 
     // 5. Allocate Stack at top of user space
-    // 0xC0000000 is kernel start
+    // 0xC0000000 = kernel start
     // Last user page starts at 0xC0000000 - 4MB = 0xBFC00000
     void *stack_base = (void*)0xBFC00000;
     if (!paging_allocate_user_page_frame(pd, stack_base)) {
@@ -53,7 +53,6 @@ int32_t process_create_user_process(struct EXT2DriverRequest request) {
     // 6. Initialize Context
     pcb->context.page_directory_virtual_addr = pd;
     
-    // Set segment registers to user data segment with RPL 3
     pcb->context.cpu.segment.ds = GDT_USER_DATA_SEGMENT_SELECTOR | 3;
     pcb->context.cpu.segment.es = GDT_USER_DATA_SEGMENT_SELECTOR | 3;
     pcb->context.cpu.segment.fs = GDT_USER_DATA_SEGMENT_SELECTOR | 3;

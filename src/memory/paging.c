@@ -46,7 +46,6 @@ void flush_single_tlb(void *virtual_addr) {
 
 
 
-/* --- Memory Management --- */
 bool paging_allocate_check(uint32_t amount) {
     uint32_t needed = (amount + PAGE_FRAME_SIZE - 1) / PAGE_FRAME_SIZE;
     return page_manager_state.free_page_frame_count >= needed;
@@ -54,16 +53,6 @@ bool paging_allocate_check(uint32_t amount) {
 
 
 bool paging_allocate_user_page_frame(struct PageDirectory *page_dir, void *virtual_addr) {
-    /**
-     * TODO: Find free physical frame and map virtual frame into it
-     * - Find free physical frame in page_manager_state.page_frame_map[] using any strategies
-     * - Mark page_manager_state.page_frame_map[]
-     * - Update page directory with user flags:
-     *     > present bit    true
-     *     > write bit      true
-     *     > user bit       true
-     *     > pagesize 4 mb  true
-     */ 
     int32_t pf_idx = -1;
     for (uint32_t i = 1; i < PAGE_FRAME_MAX_COUNT; i++) {
         if (!page_manager_state.page_frame_map[i]) {
@@ -90,11 +79,6 @@ bool paging_allocate_user_page_frame(struct PageDirectory *page_dir, void *virtu
 }
 
 bool paging_free_user_page_frame(struct PageDirectory *page_dir, void *virtual_addr) {
-    /* 
-     * TODO: Deallocate a physical frame from respective virtual address
-     * - Use the page_dir.table values to check mapped physical frame
-     * - Remove the entry by setting it into 0
-     */
     uint32_t va_aligned = ((uint32_t)(virtual_addr) & ~(PAGE_FRAME_SIZE - 1));
     uint32_t pd_idx = ((((uint32_t)(va_aligned)) >> 22) & 0x3FF);
     volatile struct PageDirectoryEntry *pde = &page_dir->table[pd_idx];
@@ -115,7 +99,6 @@ bool paging_free_user_page_frame(struct PageDirectory *page_dir, void *virtual_a
     return true;
 }
 
-/* --- Process-related Memory Management --- */
 __attribute__((aligned(0x1000))) static struct PageDirectory page_directory_list[PAGING_DIRECTORY_TABLE_MAX_COUNT];
 
 static struct {
@@ -130,12 +113,10 @@ struct PageDirectory* paging_create_new_page_directory(void) {
             page_directory_manager.page_directory_used[i] = true;
             struct PageDirectory *pd = &page_directory_list[i];
             
-            // Clear directory
             for (int j = 0; j < PAGE_ENTRY_COUNT; j++) {
                 *((uint32_t*)&pd->table[j]) = 0;
             }
 
-            // Copy Kernel Higher Half (Index 768 / 0x300)
             pd->table[0x300] = _paging_kernel_page_directory.table[0x300];
 
             return pd;
@@ -149,7 +130,6 @@ bool paging_free_page_directory(struct PageDirectory *page_dir) {
         if (&page_directory_list[i] == page_dir) {
             if (!page_directory_manager.page_directory_used[i]) return false;
 
-            // Free user pages
             for (int j = 0; j < PAGE_ENTRY_COUNT; j++) {
                 if (page_dir->table[j].flag.present_bit && page_dir->table[j].flag.user_bit) {
                     paging_free_user_page_frame(page_dir, (void*)(j * PAGE_FRAME_SIZE));
