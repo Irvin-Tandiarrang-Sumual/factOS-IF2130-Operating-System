@@ -1,9 +1,9 @@
 {
     "debug.onTaskErrors": "debugAnyway",
     "files.associations": {
-        "string.h": "c",
-        "portio.h": "c",
         "interrupt.h": "c",
-        "kernel-entrypoint.h": "c"
+        "string.h": "c",
+        "ext2.h": "c",
+        "keyboard.h": "c"
     },
 }
