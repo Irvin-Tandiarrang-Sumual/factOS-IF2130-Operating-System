@@ -17,7 +17,6 @@
 <br>
 
 [![Build Status](https://img.shields.io/badge/build-passing-brightgreen)](Makefile)
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Language](https://img.shields.io/badge/language-C%20%7C%20Assembly-orange)](src)
 
 </div>
@@ -161,4 +160,5 @@ tugas-besar-os-factos/
 <div align="center">
 Made with ❤️ by factOS
 </div>
+
 
