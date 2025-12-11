@@ -2,12 +2,15 @@
 #include <stdbool.h>
 #include "header/filesystem/ext2.h"
 
+#define KEY_UP           0x10
+#define KEY_DOWN         0x11
+#define KEY_LEFT         0x12
+#define KEY_RIGHT        0x13
+
 #define MAX_INPUT        256
 #define MAX_ARGS         16
 #define OUTPUT_BUF_SIZE  4096
 #define MAX_PIPE_STAGES  8
-#define KBD_KEY_UP       0x10
-#define KBD_KEY_DOWN     0x11
 
 /* System Call Wrappers */
 void syscall(uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx) {
@@ -292,7 +295,8 @@ static int history_get(int logical_index, char *out, int out_cap) {
 
 /* Input Handling */
 static void read_line(char *buf, uint32_t buf_size) {
-    uint32_t idx = 0;
+    uint32_t len = 0;
+    uint32_t cursor = 0;
     buf[0] = 0;
     int history_pos = history_len;
 
@@ -302,51 +306,93 @@ static void read_line(char *buf, uint32_t buf_size) {
 
         if (c == '\n' || c == '\r') {
             sys_puts("\n", current_color, 0x0);
-            buf[idx] = 0;
+            buf[len] = 0;
             return;
         }
 
         if (c == '\b' || c == 0x7F) {
-            if (idx > 0) {
-                idx--;
-                buf[idx] = 0;
-                sys_puts("\b \b", current_color, 0x0);
+            if (cursor > 0) {
+                // Shift buffer left
+                for (uint32_t i = cursor; i < len; i++) {
+                    buf[i-1] = buf[i];
+                }
+                len--;
+                cursor--;
+                buf[len] = 0;
+
+                // Update screen
+                sys_puts("\b", current_color, 0x0);
+                for (uint32_t i = cursor; i < len; i++) {
+                    char tmp[2] = { buf[i], 0 };
+                    sys_puts(tmp, current_color, 0x0);
+                }
+                sys_puts(" ", current_color, 0x0);
+                // Move cursor back
+                for (uint32_t i = cursor; i <= len; i++) {
+                    sys_puts("\b", current_color, 0x0);
+                }
             }
             history_pos = history_len;
             continue;
         }
 
-        if ((unsigned char)c == KBD_KEY_UP) {
+        if ((unsigned char)c == KEY_LEFT) {
+            if (cursor > 0) {
+                cursor--;
+                sys_puts("\b", current_color, 0x0);
+            }
+            continue;
+        }
+
+        if ((unsigned char)c == KEY_RIGHT) {
+            if (cursor < len) {
+                char tmp[2] = { buf[cursor], 0 };
+                sys_puts(tmp, current_color, 0x0);
+                cursor++;
+            }
+            continue;
+        }
+
+        if ((unsigned char)c == KEY_UP) {
             if (history_len > 0) {
                 if (history_pos > 0)
                     history_pos--;
 
-                while (idx > 0) {
-                    sys_puts("\b \b", current_color, 0x0);
-                    idx--;
+                // Clear current line
+                while (cursor > 0) {
+                    sys_puts("\b", current_color, 0x0);
+                    cursor--;
                 }
+                for (uint32_t i = 0; i < len; i++) sys_puts(" ", current_color, 0x0);
+                for (uint32_t i = 0; i < len; i++) sys_puts("\b", current_color, 0x0);
 
-                idx = (uint32_t)history_get(history_pos, buf, buf_size);
+                len = (uint32_t)history_get(history_pos, buf, buf_size);
+                cursor = len;
                 sys_puts(buf, current_color, 0x0);
             }
             continue;
         }
 
-        if ((unsigned char)c == KBD_KEY_DOWN) {
+        if ((unsigned char)c == KEY_DOWN) {
             if (history_len > 0) {
                 if (history_pos < history_len)
                     history_pos++;
 
-                while (idx > 0) {
-                    sys_puts("\b \b", current_color, 0x0);
-                    idx--;
+                // Clear current line
+                while (cursor > 0) {
+                    sys_puts("\b", current_color, 0x0);
+                    cursor--;
                 }
+                for (uint32_t i = 0; i < len; i++) sys_puts(" ", current_color, 0x0);
+                for (uint32_t i = 0; i < len; i++) sys_puts("\b", current_color, 0x0);
 
                 if (history_pos == history_len) {
                     buf[0] = 0;
-                    idx = 0;
+                    len = 0;
+                    cursor = 0;
                 } else {
-                    idx = (uint32_t)history_get(history_pos, buf, buf_size);
+                    len = (uint32_t)history_get(history_pos, buf, buf_size);
+                    cursor = len;
                     sys_puts(buf, current_color, 0x0);
                 }
             }
@@ -356,11 +402,30 @@ static void read_line(char *buf, uint32_t buf_size) {
         if ((unsigned char)c < 0x20 && c != '\t')
             continue;
 
-        if (idx + 1 < buf_size) {
-            buf[idx++] = c;
-            buf[idx] = 0;
+        if (len + 1 < buf_size) {
+            // Shift buffer right
+            for (uint32_t i = len; i > cursor; i--) {
+                buf[i] = buf[i-1];
+            }
+            buf[cursor] = c;
+            len++;
+            cursor++;
+            buf[len] = 0;
+
+            // Print char
             char tmp[2] = { c, 0 };
             sys_puts(tmp, current_color, 0x0);
+            
+            // Print rest of line
+            for (uint32_t i = cursor; i < len; i++) {
+                tmp[0] = buf[i];
+                sys_puts(tmp, current_color, 0x0);
+            }
+            
+            // Move cursor back
+            for (uint32_t i = cursor; i < len; i++) {
+                sys_puts("\b", current_color, 0x0);
+            }
             history_pos = history_len;
         }
     }
