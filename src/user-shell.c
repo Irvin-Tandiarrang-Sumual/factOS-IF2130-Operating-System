@@ -1,580 +1,1403 @@
 #include <stdint.h>
-#include <stddef.h>
 #include <stdbool.h>
 #include "header/filesystem/ext2.h"
 
-#define BLOCK_COUNT 64
-#define READ_BUF_SIZE (BLOCK_SIZE * BLOCK_COUNT)
-#define MAX_PATH_LEN 256
-#define MAX_NAME_LEN 255
-#define ROOT_DIR_INODE 1
+#define MAX_INPUT        256
+#define MAX_ARGS         16
+#define OUTPUT_BUF_SIZE  4096
+#define MAX_PIPE_STAGES  8
+#define KBD_KEY_UP       0x10
+#define KBD_KEY_DOWN     0x11
 
-typedef struct {
-    char *data;
-    int len;
-    int cap;
-} Buf;
-
-/* xtring.h helpers */
-static int ks_strlen(const char *s) {
-    int i = 0;
-    if (!s) return 0;
-    while (s[i]) ++i;
-    return i;
-}
-static int ks_strcmp(const char *a, const char *b) {
-    if (!a) a = "";
-    if (!b) b = "";
-    while (*a && *a == *b) { ++a; ++b; }
-    return (unsigned char)*a - (unsigned char)*b;
-}
-static char *ks_strcpy(char *dst, const char *src) {
-    char *ret = dst;
-    while ((*dst++ = *src++));
-    return ret;
-}
-static char *ks_strncpy(char *dst, const char *src, int n) {
-    int i = 0;
-    for (; i < n && src[i]; ++i) dst[i] = src[i];
-    for (; i < n; ++i) dst[i] = 0;
-    return dst;
-}
-static char *ks_strncat(char *dst, const char *src, int n) {
-    char *p = dst;
-    while (*p) ++p;
-    int i = 0;
-    while (i < n && src[i]) { *p++ = src[i++]; }
-    *p = 0;
-    return dst;
-}
-static void *ks_memcpy(void *d, const void *s, int n) {
-    unsigned char *dst = (unsigned char*)d;
-    const unsigned char *src = (const unsigned char*)s;
-    for (int i = 0; i < n; ++i) dst[i] = src[i];
-    return d;
-}
-static int ks_memcmp(const void *a, const void *b, int n) {
-    const unsigned char *pa = (const unsigned char*)a;
-    const unsigned char *pb = (const unsigned char*)b;
-    for (int i = 0; i < n; ++i) {
-        if (pa[i] != pb[i]) return pa[i] - pb[i];
-    }
-    return 0;
-}
-static void *ks_memset(void *dst, int value, int n) {
-    unsigned char *p = (unsigned char*)dst;
-    for (int i = 0; i < n; ++i) p[i] = (unsigned char)value;
-    return dst;
-}
-
-static void buf_init(Buf *buf, char *data, int cap) {
-    buf->data = data;
-    buf->len = 0;
-    buf->cap = cap;
-    if (buf->data && buf->cap > 0)
-        buf->data[0] = 0;
-}
-
-static void buf_clear(Buf *buf) {
-    if (!buf || !buf->data) return;
-    buf->len = 0;
-    buf->data[0] = 0;
-}
-
-static void buf_append(Buf *buf, const char *text) {
-    if (!buf || !buf->data || !text) return;
-    int text_len = ks_strlen(text);
-    for (int i = 0; i < text_len && buf->len + 1 < buf->cap; ++i) {
-        buf->data[buf->len++] = text[i];
-    }
-    buf->data[buf->len] = 0;
-}
-
-static int split_pipeline(char *line, char **stages, int max) {
-    int count = 0;
-    char *p = line;
-    while (*p && count < max) {
-        while (*p == ' ' || *p == '\t') ++p;
-        if (!*p) break;
-        stages[count++] = p;
-        while (*p && *p != '|') ++p;
-        if (*p == '|') {
-            *p = 0;
-            ++p;
-        }
-    }
-    return count;
-}
-
-static void parse_cmd(char *line, char *name, int name_sz, char *arg, int arg_sz) {
-    while (*line == ' ') ++line;
-    int i = 0;
-    while (line[i] && line[i] != ' ' && i < name_sz - 1) {
-        name[i] = line[i];
-        ++i;
-    }
-    name[i] = 0;
-    while (line[i] == ' ') ++i;
-    int a = 0;
-    while (line[i] && a < arg_sz - 1) {
-        arg[a++] = line[i++];
-    }
-    arg[a] = 0;
-}
-
+/* System Call Wrappers */
 void syscall(uint32_t eax, uint32_t ebx, uint32_t ecx, uint32_t edx) {
     __asm__ volatile("mov %0, %%ebx" : /* <Empty> */ : "r"(ebx));
     __asm__ volatile("mov %0, %%ecx" : /* <Empty> */ : "r"(ecx));
     __asm__ volatile("mov %0, %%edx" : /* <Empty> */ : "r"(edx));
     __asm__ volatile("mov %0, %%eax" : /* <Empty> */ : "r"(eax));
+    // Note : gcc usually use %eax as intermediate register,
+    //        so it need to be the last one to mov
     __asm__ volatile("int $0x30");
 }
 
-static void k_putc(char c) {
-    syscall(6, (uint32_t)&c, 1, 0x0F);
+static void sys_puts(const char *s, uint8_t fg, uint8_t bg) {
+    syscall(6, (uint32_t)s, fg, bg);
 }
 
-static void k_puts(const char *str) {
-    if (!str) return;
-    uint32_t len = ks_strlen(str);
-    if (len == 0) return;
-    syscall(6, (uint32_t)str, len, 0x0F);
-}
-
-static char k_getc(void) {
-    char c = 0;
+static char sys_getch(void) {
+    char c;
     syscall(4, (uint32_t)&c, 0, 0);
     return c;
 }
 
-static void k_enable_keyboard(void) {
+static int32_t sys_ext2_read(struct EXT2DriverRequest *req) {
+    int32_t ret;
+    syscall(0, (uint32_t)req, (uint32_t)&ret, 0);
+    return ret;
+}
+
+static int32_t sys_ext2_write(struct EXT2DriverRequest *req) {
+    int32_t ret;
+    syscall(1, (uint32_t)req, (uint32_t)&ret, 0);
+    return ret;
+}
+
+static int32_t sys_ext2_delete(struct EXT2DriverRequest *req) {
+    int32_t ret;
+    syscall(2, (uint32_t)req, (uint32_t)&ret, 0);
+    return ret;
+}
+
+static int32_t sys_ext2_read_dir(struct EXT2DriverRequest *req) {
+    int32_t ret;
+    syscall(3, (uint32_t)req, (uint32_t)&ret, 0);
+    return ret;
+}
+
+static void sys_keyboard_activate(void) {
     syscall(7, 0, 0, 0);
 }
 
-static int sys_ext2_read_file(struct EXT2DriverRequest *req) {
-    int8_t status = 0;
-    syscall(0, (uint32_t)req, (uint32_t)&status, 0);
-    return status;
+static void sys_exit(void) {
+    syscall(5, 0, 0, 0);
 }
 
-static int sys_ext2_read_directory(struct EXT2DriverRequest *req) {
-    int8_t status = 0;
-    syscall(1, (uint32_t)req, (uint32_t)&status, 0);
-    return status;
+/* String Utilities */
+static int str_eq(const char *a, const char *b) {
+    while (*a && *b) {
+        if (*a != *b) return 0;
+        a++; b++;
+    }
+    return (*a == 0 && *b == 0);
 }
 
-
-static void prompt_print(const char *cwd) {
-    k_puts(cwd);
-    k_puts("$ ");
+static int str_len(const char *s) {
+    int n = 0;
+    while (*s++) n++;
+    return n;
 }
 
-static char *trim(char *s) {
-    while (*s && (*s == ' ' || *s == '\t')) ++s;
-    char *end = s + ks_strlen(s) - 1;
-    while (end >= s && (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n')) { *end = 0; --end; }
-    return s;
-}
+static int contains_substr(const char *s, int len, const char *pat) {
+    int plen = str_len(pat);
+    if (plen == 0) return 1;
+    if (plen > len) return 0;
 
-struct PathInfo {
-    char absolute[MAX_PATH_LEN];
-    uint32_t parent_inode;
-    uint32_t target_inode;
-    uint8_t target_type;
-    char name[MAX_NAME_LEN + 1];
-    uint8_t name_len;
-    bool is_root;
-};
-
-static void normalize_path(char *path, int buf_size) {
-    if (!path || buf_size <= 0) return;
-    char result[MAX_PATH_LEN];
-    int res_len = 0;
-    result[res_len++] = '/';
-    result[res_len] = 0;
-    const char *p = path;
-    while (*p == '/') ++p;
-    while (*p) {
-        char segment[MAX_NAME_LEN + 1];
-        int len = 0;
-        while (*p && *p != '/' && len < MAX_NAME_LEN) segment[len++] = *p++;
-        segment[len] = 0;
-        while (*p == '/') ++p;
-        if (len == 0 || ks_strcmp(segment, ".") == 0) continue;
-        if (ks_strcmp(segment, "..") == 0) {
-            if (res_len > 1) {
-                res_len--;
-                while (res_len > 0 && result[res_len - 1] != '/') res_len--;
-                result[res_len] = 0;
-            }
-            continue;
-        }
-        if (res_len > 1 && res_len < MAX_PATH_LEN - 1)
-            result[res_len++] = '/';
-        for (int i = 0; i < len && res_len < MAX_PATH_LEN - 1; ++i) {
-            result[res_len++] = segment[i];
-        }
-        result[res_len] = 0;
+    for (int i = 0; i <= len - plen; i++) {
+        int j = 0;
+        while (j < plen && s[i + j] == pat[j]) j++;
+        if (j == plen) return 1;
     }
-    if (res_len == 0) {
-        result[res_len++] = '/';
-        result[res_len] = 0;
-    }
-    ks_strncpy(path, result, buf_size - 1);
-    path[buf_size - 1] = 0;
-}
-
-static void build_absolute_path(const char *cwd, const char *input, char *out, int buf_size) {
-    if (!out || buf_size <= 0) return;
-    if (input && input[0] == '/') {
-        ks_strncpy(out, input, buf_size - 1);
-    } else if (!input || input[0] == 0) {
-        ks_strncpy(out, cwd, buf_size - 1);
-    } else {
-        ks_strncpy(out, cwd, buf_size - 1);
-        int len = ks_strlen(out);
-        if (len == 0) {
-            out[0] = '/';
-            out[1] = 0;
-            len = 1;
-        }
-        if (len > 1 && out[len - 1] != '/') {
-            ks_strncat(out, "/", buf_size - len - 1);
-        }
-        ks_strncat(out, input, buf_size - ks_strlen(out) - 1);
-    }
-    normalize_path(out, buf_size);
-}
-
-static int read_directory_into(uint32_t inode, uint8_t *buffer, uint32_t buf_size, uint32_t *bytes_out) {
-    if (!buffer || buf_size == 0) return -1;
-    struct EXT2DriverRequest req = {
-        .buf = buffer,
-        .parent_inode = inode,
-        .buffer_size = buf_size,
-        .is_directory = true,
-    };
-    req.bytes_read_or_written = 0;
-    ks_memset(buffer, 0, buf_size);
-    int status = sys_ext2_read_directory(&req);
-    if (bytes_out) *bytes_out = req.bytes_read_or_written;
-    return status;
-}
-
-static bool lookup_child_inode(uint32_t dir_inode, const char *name, uint8_t name_len, uint32_t *child_inode, uint8_t *file_type) {
-    if (!name || name_len == 0) return false;
-    static uint8_t dir_buf[READ_BUF_SIZE];
-    uint32_t bytes = 0;
-    if (read_directory_into(dir_inode, dir_buf, READ_BUF_SIZE, &bytes) != 0) return false;
-    if (bytes == 0 || bytes > READ_BUF_SIZE) bytes = READ_BUF_SIZE;
-    uint32_t offset = 0;
-    while (offset + sizeof(struct EXT2DirectoryEntry) <= bytes) {
-        struct EXT2DirectoryEntry *entry = (struct EXT2DirectoryEntry *)(dir_buf + offset);
-        if (entry->rec_len == 0) break;
-        if (entry->inode != 0 && entry->name_len == name_len) {
-            const char *entry_name = (const char *)(entry + 1);
-            if (ks_memcmp(entry_name, name, name_len) == 0) {
-                if (child_inode) *child_inode = entry->inode;
-                if (file_type) *file_type = entry->file_type;
-                return true;
-            }
-        }
-        offset += entry->rec_len;
-    }
-    return false;
-}
-
-static bool resolve_absolute_path(const char *abs_path, struct PathInfo *info) {
-    if (!abs_path || !info || abs_path[0] != '/') return false;
-    uint32_t current_inode = ROOT_DIR_INODE;
-    uint32_t parent_inode = ROOT_DIR_INODE;
-    uint8_t current_type = EXT2_FT_DIR;
-    char last_name[MAX_NAME_LEN + 1] = {0};
-    uint8_t last_len = 0;
-    const char *p = abs_path;
-    while (*p == '/') ++p;
-    if (*p == 0) {
-        info->target_inode = ROOT_DIR_INODE;
-        info->parent_inode = ROOT_DIR_INODE;
-        info->target_type = EXT2_FT_DIR;
-        info->name_len = 1;
-        info->name[0] = '/';
-        info->name[1] = 0;
-        info->is_root = true;
-        return true;
-    }
-    while (*p) {
-        char token[MAX_NAME_LEN + 1];
-        int len = 0;
-        while (*p && *p != '/' && len < MAX_NAME_LEN) token[len++] = *p++;
-        token[len] = 0;
-        while (*p == '/') ++p;
-        uint32_t child_inode;
-        uint8_t child_type;
-        if (!lookup_child_inode(current_inode, token, (uint8_t)len, &child_inode, &child_type))
-            return false;
-        parent_inode = current_inode;
-        current_inode = child_inode;
-        current_type = child_type;
-        ks_strncpy(last_name, token, MAX_NAME_LEN);
-        last_len = len;
-        if (*p && child_type != EXT2_FT_DIR)
-            return false;
-    }
-    info->target_inode = current_inode;
-    info->parent_inode = parent_inode;
-    info->target_type = current_type;
-    info->name_len = last_len;
-    ks_strncpy(info->name, last_name, MAX_NAME_LEN);
-    info->name[last_len] = 0;
-    info->is_root = false;
-    return true;
-}
-
-static bool resolve_path_info(const char *cwd, const char *path, struct PathInfo *info) {
-    if (!info) return false;
-    char temp[MAX_PATH_LEN];
-    build_absolute_path(cwd ? cwd : "/", path, temp, MAX_PATH_LEN);
-    ks_strncpy(info->absolute, temp, MAX_PATH_LEN - 1);
-    info->absolute[MAX_PATH_LEN - 1] = 0;
-    return resolve_absolute_path(info->absolute, info);
-}
-
-static void cmd_ls(const char *cwd, const char *path) {
-    const char *target = (path && path[0]) ? path : cwd;
-    struct PathInfo info;
-    if (!resolve_path_info(cwd, target, &info)) {
-        k_puts("ls: path not found\n");
-        return;
-    }
-    if (info.target_type == EXT2_FT_REG_FILE) {
-        if (info.name_len > 0) {
-            k_puts(info.name);
-        } else {
-            k_puts(info.absolute);
-        }
-        k_putc('\n');
-        return;
-    }
-    static uint8_t dir_buf[READ_BUF_SIZE];
-    uint32_t bytes = 0;
-    if (read_directory_into(info.target_inode, dir_buf, READ_BUF_SIZE, &bytes) != 0) {
-        k_puts("ls: cannot read directory\n");
-        return;
-    }
-    if (bytes == 0 || bytes > READ_BUF_SIZE) bytes = READ_BUF_SIZE;
-    uint32_t offset = 0;
-    bool printed = false;
-    while (offset + sizeof(struct EXT2DirectoryEntry) <= bytes) {
-        struct EXT2DirectoryEntry *entry = (struct EXT2DirectoryEntry *)(dir_buf + offset);
-        if (entry->rec_len == 0) break;
-        if (entry->inode != 0 && entry->name_len > 0) {
-            const char *entry_name = (const char *)(entry + 1);
-            bool is_self = (entry->name_len == 1 && entry_name[0] == '.');
-            bool is_parent = (entry->name_len == 2 && entry_name[0] == '.' && entry_name[1] == '.');
-            if (!is_self && !is_parent) {
-                char name_buf[MAX_NAME_LEN + 2];
-                int len = entry->name_len < MAX_NAME_LEN ? entry->name_len : MAX_NAME_LEN;
-                for (int i = 0; i < len; ++i) name_buf[i] = entry_name[i];
-                name_buf[len] = 0;
-                k_puts(name_buf);
-                if (entry->file_type == EXT2_FT_DIR)
-                    k_putc('/');
-                k_putc('\n');
-                printed = true;
-            }
-        }
-        offset += entry->rec_len;
-    }
-    if (!printed) k_putc('\n');
-}
-
-static void cmd_cat(const char *cwd, const char *path) {
-    if (!path || path[0] == 0) {
-        k_puts("cat: missing operand\n");
-        return;
-    }
-    struct PathInfo info;
-    if (!resolve_path_info(cwd, path, &info)) {
-        k_puts("cat: file not found\n");
-        return;
-    }
-    if (info.target_type != EXT2_FT_REG_FILE) {
-        k_puts("cat: not a file\n");
-        return;
-    }
-    static char file_buf[READ_BUF_SIZE];
-    struct EXT2DriverRequest req = {
-        .buf = file_buf,
-        .name = info.name,
-        .name_len = info.name_len,
-        .parent_inode = info.parent_inode,
-        .buffer_size = READ_BUF_SIZE - 1,
-        .is_directory = false,
-    };
-    req.bytes_read_or_written = 0;
-    int status = sys_ext2_read_file(&req);
-    if (status != 0) {
-        k_puts("cat: read error\n");
-        return;
-    }
-    int len = req.bytes_read_or_written;
-    if (len < 0 || len >= READ_BUF_SIZE) len = READ_BUF_SIZE - 1;
-    file_buf[len] = 0;
-    k_puts(file_buf);
-    if (len == 0 || file_buf[len - 1] != '\n')
-        k_putc('\n');
-}
-
-static int ext2_read_to(char *buf, const char *cwd, const char *path, int max_size) {
-    if (!buf || max_size <= 0) return -1;
-    struct PathInfo info;
-    if (!resolve_path_info(cwd, path, &info)) return -1;
-    if (info.target_type != EXT2_FT_REG_FILE) return -1;
-    struct EXT2DriverRequest req = {
-        .buf = buf,
-        .name = info.name,
-        .name_len = info.name_len,
-        .parent_inode = info.parent_inode,
-        .buffer_size = max_size - 1,
-        .is_directory = false,
-    };
-    req.bytes_read_or_written = 0;
-    int status = sys_ext2_read_file(&req);
-    if (status != 0) return status;
-    int len = req.bytes_read_or_written;
-    if (len < 0 || len >= max_size) len = max_size - 1;
-    buf[len] = 0;
     return 0;
 }
 
-static void cmd_grep_from_buf(const char *pattern, Buf *inbuf) {
-    if (!pattern || !inbuf || inbuf->len == 0) return;
-    char *s = inbuf->data;
-    int pos = 0;
-    int patlen = ks_strlen(pattern);
-    while (pos < inbuf->len) {
-        int line_start = pos;
-        while (pos < inbuf->len && s[pos] != '\n') ++pos;
-        int line_end = pos;
-        int line_len = line_end - line_start;
-        bool found = false;
-        if (line_len >= patlen) {
-            for (int i = 0; i + patlen <= line_len; ++i) {
-                if (ks_memcmp(&s[line_start + i], pattern, patlen) == 0) { found = true; break; }
-            }
+/* Directory Entry Helpers */
+static char *dirent_name_ptr(struct EXT2DirectoryEntry *e) {
+    return (char *)((uint8_t *)e + sizeof(struct EXT2DirectoryEntry));
+}
+
+static void dirent_get_name(struct EXT2DirectoryEntry *e, char *out, int out_cap) {
+    if (out_cap <= 0) return;
+    int n = (int)e->name_len;
+    if (n >= out_cap) n = out_cap - 1;
+    char *src = dirent_name_ptr(e);
+    for (int i = 0; i < n; i++) {
+        out[i] = src[i];
+    }
+    out[n] = '\0';
+}
+
+static int is_dot(const char *name, int len) {
+    return (len == 1 && name[0] == '.');
+}
+
+static int is_dotdot(const char *name, int len) {
+    return (len == 2 && name[0] == '.' && name[1] == '.');
+}
+
+/* Shell State */
+static char     cwd_path[128] = "/";
+static uint32_t cwd_inode     = 2;
+static uint8_t  current_color = 0xF;
+
+/* Scrollback Buffer */
+#define SCROLLBACK_LINES 256
+#define SCROLLBACK_COLS  80
+
+static char     scrollback[SCROLLBACK_LINES][SCROLLBACK_COLS];
+static uint16_t scrollback_start = 0;
+static uint16_t scrollback_len   = 0;
+static uint16_t scroll_view_pos  = 0;
+static char     current_line_buf[SCROLLBACK_COLS];
+static uint16_t current_line_len = 0;
+
+static void scrollback_store_current_line(void) {
+    int len = current_line_len;
+    if (len < 0) len = 0;
+    if (len >= SCROLLBACK_COLS)
+        len = SCROLLBACK_COLS - 1;
+
+    uint16_t idx;
+    if (scrollback_len < SCROLLBACK_LINES) {
+        idx = (uint16_t)((scrollback_start + scrollback_len) % SCROLLBACK_LINES);
+        scrollback_len++;
+    } else {
+        idx = scrollback_start;
+        scrollback_start = (uint16_t)((scrollback_start + 1) % SCROLLBACK_LINES);
+    }
+
+    for (int i = 0; i < len; i++)
+        scrollback[idx][i] = current_line_buf[i];
+    scrollback[idx][len] = '\0';
+
+    current_line_len    = 0;
+    current_line_buf[0] = '\0';
+    scroll_view_pos = scrollback_len;
+}
+
+static void scrollback_feed_char(char c) {
+    if (c == '\r') return;
+    if (c == '\n') {
+        scrollback_store_current_line();
+    } else {
+        if (current_line_len + 1 < SCROLLBACK_COLS) {
+            current_line_buf[current_line_len++] = c;
+            current_line_buf[current_line_len]   = '\0';
         }
-        if (found) {
-            for (int i = line_start; i < line_end; ++i) k_putc(s[i]);
-            k_putc('\n');
-        }
-        if (pos < inbuf->len && s[pos] == '\n') ++pos;
     }
 }
 
-static void run_pipeline(char *line, char *cwd) {
-    const int MAX_STAGES = 8;
-    char *stages[MAX_STAGES];
-    int nst = split_pipeline(line, stages, MAX_STAGES);
-    static char bufmem1[READ_BUF_SIZE];
-    static char bufmem2[READ_BUF_SIZE];
-    Buf inbuf, outbuf;
-    buf_init(&inbuf, bufmem1, sizeof bufmem1);
-    buf_init(&outbuf, bufmem2, sizeof bufmem2);
+/* Output Handling */
+typedef struct {
+    char    *data;
+    uint32_t cap;
+    uint32_t len;
+} StringBuf;
 
-    for (int s = 0; s < nst; ++s) {
-        char name[64] = {0}, arg[256] = {0};
-        parse_cmd(stages[s], name, sizeof name, arg, sizeof arg);
+typedef void (*OutputFn)(const char *s, void *ctx);
 
-        buf_clear(&outbuf);
+static void sb_init(StringBuf *sb, char *buf, uint32_t cap) {
+    sb->data = buf;
+    sb->cap  = cap;
+    sb->len  = 0;
+    if (cap > 0) buf[0] = 0;
+}
 
-        if (name[0] == 0){}
-        else if (ks_strcmp(name, "cd") == 0) {
-            const char *target = arg[0] ? arg : "/";
-            struct PathInfo info;
-            if (!resolve_path_info(cwd, target, &info)) {
-                k_puts("cd: path not found\n");
-            } else if (info.target_type != EXT2_FT_DIR) {
-                k_puts("cd: not a directory\n");
-            } else {
-                ks_strncpy(cwd, info.absolute, 255);
-                cwd[255] = 0;
+static void sb_clear(StringBuf *sb) {
+    sb->len = 0;
+    if (sb->cap > 0) sb->data[0] = 0;
+}
+
+static void sb_append(StringBuf *sb, const char *s) {
+    while (*s && sb->len + 1 < sb->cap) {
+        sb->data[sb->len++] = *s++;
+    }
+    if (sb->cap > 0)
+        sb->data[sb->len] = 0;
+}
+
+static void out_screen(const char *s, void *ctx) {
+    (void)ctx;
+    const char *p = s;
+    while (*p) {
+        scrollback_feed_char(*p++);
+    }
+    sys_puts(s, current_color, 0x0);
+}
+
+static void out_buffer(const char *s, void *ctx) {
+    StringBuf *sb = (StringBuf *)ctx;
+    sb_append(sb, s);
+}
+
+static void print_scrollback_window(OutputFn out, void *ctx) {
+    const int window_lines = 20;
+
+    if (scrollback_len == 0) {
+        out("[no scrollback]\n", ctx);
+        return;
+    }
+
+    if (scroll_view_pos > scrollback_len)
+        scroll_view_pos = scrollback_len;
+
+    uint16_t start = scroll_view_pos;
+    if (start > 0 && start + window_lines > scrollback_len) {
+        uint16_t needed = (uint16_t)(start + window_lines - scrollback_len);
+        if (needed > start)
+            needed = start;
+        start = (uint16_t)(start - needed);
+    }
+
+    out("----[ scrollback ]----\n", ctx);
+
+    uint16_t logical = start;
+    int printed = 0;
+    while (logical < scrollback_len && printed < window_lines) {
+        uint16_t phys = (uint16_t)((scrollback_start + logical) % SCROLLBACK_LINES);
+        out(scrollback[phys], ctx);
+        out("\n", ctx);
+        logical++;
+        printed++;
+    }
+
+    out("----------------------\n", ctx);
+}
+
+/* Command History */
+#define HISTORY_MAX 32
+static char history[HISTORY_MAX][MAX_INPUT];
+static int  history_start = 0;
+static int  history_len   = 0;
+
+static void history_add(const char *line) {
+    int len = 0;
+    int nonspace = 0;
+    while (line[len]) {
+        if (line[len] != ' ' && line[len] != '\t')
+            nonspace = 1;
+        len++;
+    }
+    if (!nonspace) return;
+
+    if (len >= MAX_INPUT)
+        len = MAX_INPUT - 1;
+
+    int idx;
+    if (history_len < HISTORY_MAX) {
+        idx = (history_start + history_len) % HISTORY_MAX;
+        history_len++;
+    } else {
+        idx = history_start;
+        history_start = (history_start + 1) % HISTORY_MAX;
+    }
+
+    for (int i = 0; i < len; i++)
+        history[idx][i] = line[i];
+    history[idx][len] = '\0';
+}
+
+static int history_get(int logical_index, char *out, int out_cap) {
+    if (logical_index < 0 || logical_index >= history_len)
+        return 0;
+
+    int phys = (history_start + logical_index) % HISTORY_MAX;
+    int i = 0;
+    while (i + 1 < out_cap && history[phys][i]) {
+        out[i] = history[phys][i];
+        i++;
+    }
+    out[i] = '\0';
+    return i;
+}
+
+/* Input Handling */
+static void read_line(char *buf, uint32_t buf_size) {
+    uint32_t idx = 0;
+    buf[0] = 0;
+    int history_pos = history_len;
+
+    while (1) {
+        char c = sys_getch();
+        if (c == 0) continue;
+
+        if (c == '\n' || c == '\r') {
+            sys_puts("\n", current_color, 0x0);
+            buf[idx] = 0;
+            return;
+        }
+
+        if (c == '\b' || c == 0x7F) {
+            if (idx > 0) {
+                idx--;
+                buf[idx] = 0;
+                sys_puts("\b \b", current_color, 0x0);
             }
-            buf_clear(&inbuf);
+            history_pos = history_len;
+            continue;
         }
-        else if (ks_strcmp(name, "ls") == 0) {
-            cmd_ls(cwd, arg);
-            buf_clear(&inbuf);
+
+        if ((unsigned char)c == KBD_KEY_UP) {
+            if (history_len > 0) {
+                if (history_pos > 0)
+                    history_pos--;
+
+                while (idx > 0) {
+                    sys_puts("\b \b", current_color, 0x0);
+                    idx--;
+                }
+
+                idx = (uint32_t)history_get(history_pos, buf, buf_size);
+                sys_puts(buf, current_color, 0x0);
+            }
+            continue;
         }
-        else if (ks_strcmp(name, "cat") == 0) {
-            if (arg[0] == 0) {
-                if (inbuf.len > 0) {
-                    for (int i = 0; i < inbuf.len; ++i) k_putc(inbuf.data[i]);
+
+        if ((unsigned char)c == KBD_KEY_DOWN) {
+            if (history_len > 0) {
+                if (history_pos < history_len)
+                    history_pos++;
+
+                while (idx > 0) {
+                    sys_puts("\b \b", current_color, 0x0);
+                    idx--;
+                }
+
+                if (history_pos == history_len) {
+                    buf[0] = 0;
+                    idx = 0;
                 } else {
-                    k_puts("cat: missing operand\n");
-                }
-            } else {
-                cmd_cat(cwd, arg);
-            }
-            buf_clear(&inbuf);
-        }
-        else if (ks_strcmp(name, "grep") == 0) {
-            if (arg[0] == 0) {}
-            else {
-                if (inbuf.len > 0) cmd_grep_from_buf(arg, &inbuf);
-                else {
-                    static char fbuf[READ_BUF_SIZE];
-                    if (ext2_read_to(fbuf, cwd, arg, READ_BUF_SIZE) == 0) {
-                        Buf fb = { fbuf, ks_strlen(fbuf), READ_BUF_SIZE };
-                        cmd_grep_from_buf(arg, &fb);
-                    } else k_puts("grep: nothing to search\n");
+                    idx = (uint32_t)history_get(history_pos, buf, buf_size);
+                    sys_puts(buf, current_color, 0x0);
                 }
             }
-            buf_clear(&inbuf);
-        }
-        else {
-            buf_append(&outbuf, name);
-            if (arg[0]) { buf_append(&outbuf, " "); buf_append(&outbuf, arg); }
-            buf_append(&outbuf, "\n");
+            continue;
         }
 
-        if (outbuf.len > 0) {
-            int n = outbuf.len < inbuf.cap ? outbuf.len : inbuf.cap - 1;
-            ks_memcpy(inbuf.data, outbuf.data, n);
-            inbuf.len = n;
-            inbuf.data[inbuf.len] = 0;
-        } else {
-            buf_clear(&inbuf);
-        }
-    }
+        if ((unsigned char)c < 0x20 && c != '\t')
+            continue;
 
-    if (inbuf.len > 0) {
-        for (int i = 0; i < inbuf.len; ++i) k_putc(inbuf.data[i]);
+        if (idx + 1 < buf_size) {
+            buf[idx++] = c;
+            buf[idx] = 0;
+            char tmp[2] = { c, 0 };
+            sys_puts(tmp, current_color, 0x0);
+            history_pos = history_len;
+        }
     }
 }
 
+/* Parsing Utilities */
+static int tokenize(char *line, char *argv[], int max_args) {
+    int argc = 0;
+    while (*line && argc < max_args) {
+        while (*line == ' ') line++;
+        if (!*line) break;
+        argv[argc++] = line;
+        while (*line && *line != ' ') line++;
+        if (*line == ' ') {
+            *line = 0;
+            line++;
+        }
+    }
+    return argc;
+}
+
+static int parse_pipeline(char *line, char *segments[], int max_segments) {
+    int count = 0;
+    char *p = line;
+    while (*p && count < max_segments) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+        segments[count++] = p;
+        while (*p && *p != '|') p++;
+        if (*p == '|') {
+            *p = 0;
+            p++;
+        }
+    }
+    return count;
+}
+
+/* Path & Filesystem Helpers */
+static int lookup_entry_in_dir(uint32_t dir_inode, const char *target, uint32_t *out_inode, uint8_t *out_type) {
+    char dir_buf[BLOCK_SIZE];
+    struct EXT2DriverRequest req = {
+        .buf = dir_buf, .name = NULL, .name_len = 0,
+        .parent_inode = dir_inode, .buffer_size = sizeof(dir_buf), .is_directory = true
+    };
+
+    int32_t rc = sys_ext2_read_dir(&req);
+    if (rc != 0) return rc;
+
+    uint32_t off = 0;
+    while (off + sizeof(struct EXT2DirectoryEntry) <= BLOCK_SIZE) {
+        struct EXT2DirectoryEntry *e = (struct EXT2DirectoryEntry *)((uint8_t *)dir_buf + off);
+        if (e->rec_len < sizeof(struct EXT2DirectoryEntry) || e->rec_len == 0) break;
+        if (e->inode != 0 && e->name_len > 0) {
+            char name[64];
+            dirent_get_name(e, name, sizeof(name));
+            if (str_eq(name, target)) {
+                if (out_inode) *out_inode = e->inode;
+                if (out_type)  *out_type  = e->file_type;
+                return 0;
+            }
+        }
+        off += e->rec_len;
+    }
+    return 2;
+}
+
+static void str_copy(char *dst, const char *src) {
+    while (*src) *dst++ = *src++;
+    *dst = 0;
+}
+
+static void path_canonicalize(char *path) {
+    char *stack[32];
+    int top = 0;
+    char temp[128];
+    str_copy(temp, path);
+    
+    int is_absolute = (path[0] == '/');
+    char *p = temp;
+    if (is_absolute) {
+        while (*p == '/') p++;
+    }
+    
+    while (*p) {
+        char *token = p;
+        while (*p && *p != '/') p++;
+        if (*p == '/') {
+            *p = 0;
+            p++;
+            while (*p == '/') p++;
+        }
+        
+        if (str_eq(token, ".")) continue;
+        if (str_eq(token, "..")) {
+            if (top > 0) top--;
+            continue;
+        }
+        if (top < 32) stack[top++] = token;
+    }
+    
+    char *out = path;
+    if (is_absolute) *out++ = '/';
+    
+    for (int i = 0; i < top; i++) {
+        char *t = stack[i];
+        while (*t) *out++ = *t++;
+        if (i < top - 1) *out++ = '/';
+    }
+    *out = 0;
+    if (is_absolute && out == path + 1) *out = 0;
+    if (!is_absolute && out == path) {
+        *out++ = '.'; *out = 0;
+    }
+}
+
+static int resolve_parent(const char *path, uint32_t *out_parent, char *out_name) {
+    uint32_t curr = cwd_inode;
+    const char *p = path;
+    
+    if (path[0] == '/') {
+        curr = 2;
+        while (*p == '/') p++;
+    }
+    
+    if (*p == 0) { // Root or empty
+        *out_parent = curr;
+        out_name[0] = 0;
+        return 0;
+    }
+
+    while (*p) {
+        const char *start = p;
+        while (*p && *p != '/') p++;
+        int len = p - start;
+        
+        const char *next = p;
+        while (*next == '/') next++;
+        
+        if (*next == 0) {
+            if (len >= 64) return -1;
+            for (int i=0; i<len; i++) out_name[i] = start[i];
+            out_name[len] = 0;
+            *out_parent = curr;
+            return 0;
+        }
+        
+        char name[64];
+        if (len >= 64) return -1;
+        for (int i=0; i<len; i++) name[i] = start[i];
+        name[len] = 0;
+        
+        uint32_t next_inode = 0;
+        uint8_t type = 0;
+        int rc = lookup_entry_in_dir(curr, name, &next_inode, &type);
+        if (rc != 0) return rc;
+        if (type != EXT2_FT_DIR) return -4; // Not a directory
+        
+        curr = next_inode;
+        p = next;
+    }
+    return -1;
+}
+
+static void find_recursive(uint32_t dir_inode, const char *dir_path, const char *pattern, OutputFn out, void *ctx) {
+    char dir_buf[BLOCK_SIZE];
+    struct EXT2DriverRequest req = {
+        .buf = dir_buf, .name = NULL, .name_len = 0,
+        .parent_inode = dir_inode, .buffer_size = sizeof(dir_buf), .is_directory = true
+    };
+
+    if (sys_ext2_read_dir(&req) != 0) return;
+
+    uint32_t off = 0;
+    while (off + sizeof(struct EXT2DirectoryEntry) <= BLOCK_SIZE) {
+        struct EXT2DirectoryEntry *e = (struct EXT2DirectoryEntry *)((uint8_t *)dir_buf + off);
+        if (e->rec_len < sizeof(struct EXT2DirectoryEntry) || e->rec_len == 0) break;
+
+        if (e->inode != 0 && e->name_len > 0) {
+            char name[64];
+            dirent_get_name(e, name, sizeof(name));
+            int nlen = str_len(name);
+
+            if (!is_dot(name, nlen) && !is_dotdot(name, nlen)) {
+                if (contains_substr(name, nlen, pattern)) {
+                    char path_buf[128];
+                    int idx = 0;
+                    int limit = (int)sizeof(path_buf) - 1;
+                    int dlen = str_len(dir_path);
+
+                    if (dlen == 1 && dir_path[0] == '/') {
+                        if (idx < limit) path_buf[idx++] = '/';
+                    } else {
+                        for (int i = 0; i < dlen && idx < limit; i++) path_buf[idx++] = dir_path[i];
+                        if (idx < limit) path_buf[idx++] = '/';
+                    }
+                    for (int i = 0; i < nlen && idx < limit; i++) path_buf[idx++] = name[i];
+                    path_buf[idx] = '\0';
+                    out(path_buf, ctx);
+                    out("\n", ctx);
+                }
+
+                if (e->file_type == EXT2_FT_DIR) {
+                    char child_path[128];
+                    int idx = 0;
+                    int limit = (int)sizeof(child_path) - 1;
+                    int dlen = str_len(dir_path);
+
+                    if (dlen == 1 && dir_path[0] == '/') {
+                        if (idx < limit) child_path[idx++] = '/';
+                    } else {
+                        for (int i = 0; i < dlen && idx < limit; i++) child_path[idx++] = dir_path[i];
+                        if (idx < limit) child_path[idx++] = '/';
+                    }
+                    for (int i = 0; i < nlen && idx < limit; i++) child_path[idx++] = name[i];
+                    child_path[idx] = '\0';
+                    find_recursive(e->inode, child_path, pattern, out, ctx);
+                }
+            }
+        }
+        off += e->rec_len;
+    }
+}
+
+/* Commands */
+static void cmd_echo(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    (void)input;
+    for (int i = 1; i < argc; i++) {
+        out(argv[i], ctx);
+        if (i + 1 < argc) out(" ", ctx);
+    }
+    out("\n", ctx);
+}
+
+static void cmd_cd(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    (void)input;
+    if (argc < 2) {
+        current_color = 0xC;
+        out("Error: Missing operand.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    const char *target = argv[1];
+    uint32_t parent_inode;
+    char name[64];
+    
+    int rc = resolve_parent(target, &parent_inode, name);
+    if (rc != 0) {
+        current_color = 0xC;
+        if (rc == -4) out("Error: Not a directory component.\n", ctx);
+        else if (rc == 2) out("Error: Directory not found.\n", ctx);
+        else out("Error: Invalid path.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    uint32_t new_inode = parent_inode;
+    if (name[0] != 0) {
+        uint8_t type;
+        rc = lookup_entry_in_dir(parent_inode, name, &new_inode, &type);
+        if (rc != 0) {
+            current_color = 0xC;
+            if (rc == 2) out("Error: Directory not found.\n", ctx);
+            else out("Error: Filesystem error.\n", ctx);
+            current_color = 0xF;
+            return;
+        }
+        if (type != EXT2_FT_DIR) {
+            current_color = 0xC;
+            out("Error: Not a directory.\n", ctx);
+            current_color = 0xF;
+            return;
+        }
+    }
+
+    cwd_inode = new_inode;
+    
+    // Update path
+    if (target[0] == '/') {
+        str_copy(cwd_path, target);
+    } else {
+        int len = str_len(cwd_path);
+        if (len > 1 && cwd_path[len-1] != '/') {
+            cwd_path[len] = '/';
+            cwd_path[len+1] = 0;
+        }
+        // Append target
+        char *d = cwd_path;
+        while (*d) d++;
+        const char *s = target;
+        while (*s) *d++ = *s++;
+        *d = 0;
+    }
+    path_canonicalize(cwd_path);
+}
+
+static void cmd_ls(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    (void)input;
+    uint32_t parent_inode = cwd_inode;
+    char name[64];
+    name[0] = 0;
+
+    if (argc >= 2) {
+        int rc = resolve_parent(argv[1], &parent_inode, name);
+        if (rc != 0) {
+            current_color = 0xC;
+            if (rc == -4) out("Error: Not a directory component.\n", ctx);
+            else if (rc == 2) out("Error: Directory not found.\n", ctx);
+            else out("Error: Invalid path.\n", ctx);
+            current_color = 0xF;
+            return;
+        }
+        if (name[0] != 0) {
+            uint8_t type;
+            uint32_t next_inode;
+            rc = lookup_entry_in_dir(parent_inode, name, &next_inode, &type);
+            if (rc != 0) {
+                current_color = 0xC;
+                out("Error: Directory not found.\n", ctx);
+                current_color = 0xF;
+                return;
+            }
+            if (type != EXT2_FT_DIR) {
+                current_color = 0xC;
+                out("Error: Not a directory.\n", ctx);
+                current_color = 0xF;
+                return;
+            }
+            parent_inode = next_inode;
+            name[0] = 0; 
+        }
+    }
+
+    char dir_buf[BLOCK_SIZE];
+    struct EXT2DriverRequest req = {
+        .buf = dir_buf, .name = (name[0] ? name : NULL), .name_len = (uint8_t)str_len(name),
+        .parent_inode = parent_inode, .buffer_size = sizeof(dir_buf), .is_directory = true
+    };
+
+    int32_t rc = sys_ext2_read_dir(&req);
+    if (rc != 0) {
+        current_color = 0xC;
+        if (rc == 1) out("Error: Not a directory.\n", ctx);
+        else if (rc == 2) out("Error: Directory not found.\n", ctx);
+        else if (rc == 3) out("Error: Invalid parent directory.\n", ctx);
+        else out("Error: Filesystem error.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    current_color = 0x9; 
+    out(".  ", ctx);
+    out("..  ", ctx);
+    current_color = 0xF;
+
+    uint32_t off = 0;
+    while (off + sizeof(struct EXT2DirectoryEntry) <= BLOCK_SIZE) {
+        struct EXT2DirectoryEntry *e = (struct EXT2DirectoryEntry *)((uint8_t *)dir_buf + off);
+        if (e->rec_len < sizeof(struct EXT2DirectoryEntry) || e->rec_len == 0) break;
+
+        if (e->inode != 0 && e->name_len > 0) {
+            char entry_name[64];
+            dirent_get_name(e, entry_name, sizeof(entry_name));
+            
+            if (!is_dot(entry_name, e->name_len) && !is_dotdot(entry_name, e->name_len)) {
+                if (e->file_type == EXT2_FT_DIR) current_color = 0x9; // Blue
+                else current_color = 0xF; // White
+
+                out(entry_name, ctx);
+                out("  ", ctx);
+            }
+        }
+        off += e->rec_len;
+    }
+    current_color = 0xF;
+    out("\n", ctx);
+}
+
+static void cmd_mkdir(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    (void)input;
+    if (argc < 2) {
+        current_color = 0xC;
+        out("Error: Missing operand.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    uint32_t parent_inode;
+    char name[64];
+    int rc = resolve_parent(argv[1], &parent_inode, name);
+    if (rc != 0) {
+        current_color = 0xC;
+        if (rc == -4) out("Error: Not a directory component.\n", ctx);
+        else if (rc == 2) out("Error: Directory not found.\n", ctx);
+        else out("Error: Invalid path.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    uint8_t nlen = (uint8_t)str_len(name);
+    if (nlen == 0) {
+        current_color = 0xC;
+        out("Error: Invalid name.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    struct EXT2DriverRequest req = {
+        .buf = NULL, .name = name, .name_len = nlen,
+        .parent_inode = parent_inode, .buffer_size = 0, .is_directory = true
+    };
+
+    rc = sys_ext2_write(&req);
+    if (rc != 0) {
+        current_color = 0xC;
+        if (rc == 1) out("Error: Directory or file already exists.\n", ctx);
+        else if (rc == 2) out("Error: Invalid parent directory.\n", ctx);
+        else out("Error: Filesystem error.\n", ctx);
+        current_color = 0xF;
+    }
+}
+
+static void cmd_cat(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    if (argc >= 2) {
+        uint32_t parent_inode;
+        char name[64];
+        int rc = resolve_parent(argv[1], &parent_inode, name);
+        if (rc != 0) {
+            current_color = 0xC;
+            if (rc == -4) out("Error: Not a directory component.\n", ctx);
+            else if (rc == 2) out("Error: Directory not found.\n", ctx);
+            else out("Error: Invalid path.\n", ctx);
+            current_color = 0xF;
+            return;
+        }
+        if (name[0] == 0) {
+            current_color = 0xC;
+            out("Error: Is a directory.\n", ctx);
+            current_color = 0xF;
+            return;
+        }
+
+        static char file_buf[2048];
+        for (uint32_t i = 0; i < sizeof(file_buf); i++) file_buf[i] = 0;
+
+        struct EXT2DriverRequest req = {
+            .buf = file_buf, .name = name, .name_len = (uint8_t)str_len(name),
+            .parent_inode = parent_inode, .buffer_size = sizeof(file_buf), .is_directory = false
+        };
+
+        rc = sys_ext2_read(&req);
+        if (rc == 0) {
+            int l = str_len(file_buf);
+            out(file_buf, ctx);
+            if (l == 0 || file_buf[l - 1] != '\n') out("\n", ctx);
+        } else {
+            current_color = 0xC;
+            if (rc == 1) out("Error: Not a file.\n", ctx);
+            else if (rc == 2) out("Error: File too large.\n", ctx);
+            else if (rc == 3) out("Error: File not found.\n", ctx);
+            else if (rc == 4) out("Error: Invalid parent directory.\n", ctx);
+            else out("Error: Unknown error.\n", ctx);
+            current_color = 0xF;
+        }
+        return;
+    }
+
+    if (!input) {
+        current_color = 0xC;
+        out("Error: No input (use file or pipeline).\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+    out(input, ctx);
+}
+
+static void cmd_cp(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    (void)input;
+    if (argc < 3) {
+        current_color = 0xC;
+        out("Error: Usage: cp <src> <dst>\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    uint32_t src_parent, dst_parent;
+    char src_name[64], dst_name[64];
+    int rc;
+
+    rc = resolve_parent(argv[1], &src_parent, src_name);
+    if (rc != 0) {
+        current_color = 0xC;
+        out("Error: Invalid source path.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+    if (src_name[0] == 0) {
+        current_color = 0xC;
+        out("Error: Source is a directory.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    rc = resolve_parent(argv[2], &dst_parent, dst_name);
+    if (rc != 0) {
+        current_color = 0xC;
+        out("Error: Invalid destination path.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+    if (dst_name[0] == 0) {
+        current_color = 0xC;
+        out("Error: Destination is a directory.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    static char buf[OUTPUT_BUF_SIZE];
+    struct EXT2DriverRequest rreq = {
+        .buf = buf, .name = src_name, .name_len = (uint8_t)str_len(src_name),
+        .parent_inode = src_parent, .buffer_size = sizeof(buf), .is_directory = false
+    };
+
+    rc = sys_ext2_read(&rreq);
+    if (rc != 0) {
+        current_color = 0xC;
+        if (rc == 3) out("Error: Source file not found.\n", ctx);
+        else if (rc == 1) out("Error: Source is not a file.\n", ctx);
+        else if (rc == 2) out("Error: File too large.\n", ctx);
+        else out("Error: Read error.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    uint32_t size = (uint32_t)str_len(buf);
+    struct EXT2DriverRequest wreq = {
+        .buf = buf, .name = dst_name, .name_len = (uint8_t)str_len(dst_name),
+        .parent_inode = dst_parent, .buffer_size = size, .is_directory = false
+    };
+
+    rc = sys_ext2_write(&wreq);
+    if (rc != 0) {
+        current_color = 0xC;
+        if (rc == 1) out("Error: Destination already exists.\n", ctx);
+        else if (rc == 2) out("Error: Invalid parent directory.\n", ctx);
+        else out("Error: Write error.\n", ctx);
+        current_color = 0xF;
+    }
+}
+
+static void cmd_rm(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    (void)input;
+    if (argc < 2) {
+        current_color = 0xC;
+        out("Error: Missing operand.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    for (int i = 1; i < argc; i++) {
+        uint32_t parent_inode;
+        char name[64];
+        int rc = resolve_parent(argv[i], &parent_inode, name);
+        if (rc != 0) {
+            current_color = 0xC;
+            out("Error: Invalid path.\n", ctx);
+            current_color = 0xF;
+            continue;
+        }
+        if (name[0] == 0) {
+            current_color = 0xC;
+            out("Error: Cannot remove root or directory itself.\n", ctx);
+            current_color = 0xF;
+            continue;
+        }
+
+        struct EXT2DriverRequest req = {
+            .buf = NULL, .name = name, .name_len = (uint8_t)str_len(name),
+            .parent_inode = parent_inode, .buffer_size = 0, .is_directory = false
+        };
+
+        rc = sys_ext2_delete(&req);
+        if (rc != 0) {
+            current_color = 0xC;
+            if (rc == 1) { out("Error: File not found: ", ctx); out(name, ctx); out("\n", ctx); }
+            else if (rc == 2) out("Error: Cannot remove directory (not empty?).\n", ctx);
+            else if (rc == 3) out("Error: Invalid parent directory.\n", ctx);
+            else out("Error: Filesystem error.\n", ctx);
+            current_color = 0xF;
+        }
+    }
+}
+
+static void cmd_mv(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    (void)input;
+    if (argc < 3) {
+        current_color = 0xC;
+        out("Error: Usage: mv <src> <dst>\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    uint32_t src_parent, dst_parent;
+    char src_name[64], dst_name[64];
+    int rc;
+
+    rc = resolve_parent(argv[1], &src_parent, src_name);
+    if (rc != 0 || src_name[0] == 0) {
+        current_color = 0xC;
+        out("Error: Invalid source path.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    rc = resolve_parent(argv[2], &dst_parent, dst_name);
+    if (rc != 0 || dst_name[0] == 0) {
+        current_color = 0xC;
+        out("Error: Invalid destination path.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    static char buf[OUTPUT_BUF_SIZE];
+    struct EXT2DriverRequest rreq = {
+        .buf = buf, .name = src_name, .name_len = (uint8_t)str_len(src_name),
+        .parent_inode = src_parent, .buffer_size = sizeof(buf), .is_directory = false
+    };
+
+    rc = sys_ext2_read(&rreq);
+    if (rc != 0) {
+        current_color = 0xC;
+        if (rc == 3) out("Error: Source not found.\n", ctx);
+        else if (rc == 1) out("Error: Source is not a file (directory move not supported).\n", ctx);
+        else if (rc == 2) out("Error: File too large.\n", ctx);
+        else out("Error: Read error.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    uint32_t size = (uint32_t)str_len(buf);
+    struct EXT2DriverRequest wreq = {
+        .buf = buf, .name = dst_name, .name_len = (uint8_t)str_len(dst_name),
+        .parent_inode = dst_parent, .buffer_size = size, .is_directory = false
+    };
+
+    rc = sys_ext2_write(&wreq);
+    if (rc != 0) {
+        current_color = 0xC;
+        if (rc == 1) out("Error: Destination already exists.\n", ctx);
+        else if (rc == 2) out("Error: Invalid parent directory.\n", ctx);
+        else out("Error: Write error.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    struct EXT2DriverRequest dreq = {
+        .buf = NULL, .name = src_name, .name_len = (uint8_t)str_len(src_name),
+        .parent_inode = src_parent, .buffer_size = 0, .is_directory = false
+    };
+
+    if (sys_ext2_delete(&dreq) != 0) {
+        current_color = 0xC;
+        out("Error: Warning: New file created, but failed to delete old.\n", ctx);
+        current_color = 0xF;
+    }
+}
+
+static void cmd_find(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    (void)input;
+    if (argc < 2) {
+        current_color = 0xC;
+        out("Error: Missing name to search.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+    // Spec says "entire file system", so start from root
+    find_recursive(2, "", argv[1], out, ctx);
+}
+
+static void cmd_grep(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    if (argc < 2) {
+        current_color = 0xC;
+        out("Error: Missing PATTERN.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    const char *pattern = argv[1];
+    const char *text_to_search = input;
+    static char file_buf[2048]; // Buffer for file content if needed
+
+    if (argc >= 3) {
+        // grep PATTERN <file>
+        uint32_t parent;
+        char name[64];
+        int rc = resolve_parent(argv[2], &parent, name);
+        if (rc != 0 || name[0] == 0) {
+            current_color = 0xC;
+            out("Error: Invalid file path.\n", ctx);
+            current_color = 0xF;
+            return;
+        }
+        
+        for (uint32_t i = 0; i < sizeof(file_buf); i++) file_buf[i] = 0;
+        struct EXT2DriverRequest req = {
+            .buf = file_buf, .name = name, .name_len = (uint8_t)str_len(name),
+            .parent_inode = parent, .buffer_size = sizeof(file_buf), .is_directory = false
+        };
+        
+        rc = sys_ext2_read(&req);
+        if (rc != 0) {
+            current_color = 0xC;
+            out("Error: Cannot read file.\n", ctx);
+            current_color = 0xF;
+            return;
+        }
+        text_to_search = file_buf;
+    }
+
+    if (!text_to_search) {
+        current_color = 0xC;
+        out("Error: No input provided.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    const char *line_start = text_to_search;
+    const char *p = text_to_search;
+    while (1) {
+        if (*p == '\n' || *p == '\0') {
+            int len = p - line_start;
+            if (len > 0 && contains_substr(line_start, len, pattern)) {
+                for (int i = 0; i < len; i++) {
+                    char tmp[2] = { line_start[i], 0 };
+                    out(tmp, ctx);
+                }
+                out("\n", ctx);
+            }
+            if (*p == '\0') break;
+            p++;
+            line_start = p;
+        } else {
+            p++;
+        }
+    }
+}
+
+static void cmd_touch(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    (void)input;
+    if (argc < 2) {
+        current_color = 0xC;
+        out("Error: Missing operand.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    for (int i = 1; i < argc; i++) {
+        uint32_t parent_inode;
+        char name[64];
+        int rc = resolve_parent(argv[i], &parent_inode, name);
+        if (rc != 0) {
+            current_color = 0xC;
+            out("Error: Invalid path.\n", ctx);
+            current_color = 0xF;
+            continue;
+        }
+        if (name[0] == 0) {
+            current_color = 0xC;
+            out("Error: Invalid name.\n", ctx);
+            current_color = 0xF;
+            continue;
+        }
+
+        char dummy[2] = { '\n', '\0' };
+        struct EXT2DriverRequest req = {
+            .buf = dummy, .name = name, .name_len = (uint8_t)str_len(name),
+            .parent_inode = parent_inode, .buffer_size = 1, .is_directory = false
+        };
+
+        rc = sys_ext2_write(&req);
+        if (rc != 0) {
+            current_color = 0xC;
+            if (rc == 1) { out("Error: File already exists: ", ctx); out(name, ctx); out("\n", ctx); }
+            else if (rc == 2) out("Error: Invalid parent directory.\n", ctx);
+            else out("Error: Filesystem error.\n", ctx);
+            current_color = 0xF;
+        }
+    }
+}
+
+static void cmd_writefile(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    if (argc < 2) {
+        current_color = 0xC;
+        out("Error: Usage: write <filename>\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    uint32_t parent_inode;
+    char name[64];
+    int rc = resolve_parent(argv[1], &parent_inode, name);
+    if (rc != 0) {
+        current_color = 0xC;
+        out("Error: Invalid path.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+    if (name[0] == 0) {
+        current_color = 0xC;
+        out("Error: Invalid name.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    const char *src = input;
+    static char buf[OUTPUT_BUF_SIZE];
+
+    if (!src || src[0] == '\0') {
+        out("Enter file contents. End with a single '.' on a line.\n", ctx);
+        uint32_t pos = 0;
+        while (1) {
+            if (pos + 2 >= OUTPUT_BUF_SIZE) {
+                current_color = 0xC;
+                out("Error: Internal buffer full, stopping input.\n", ctx);
+                current_color = 0xF;
+                break;
+            }
+            char line[MAX_INPUT];
+            read_line(line, MAX_INPUT);
+            if (line[0] == '.' && line[1] == '\0') break;
+            int l = str_len(line);
+            for (int i = 0; i < l && pos + 1 < OUTPUT_BUF_SIZE; i++) buf[pos++] = line[i];
+            if (pos + 1 < OUTPUT_BUF_SIZE) buf[pos++] = '\n';
+        }
+        buf[pos] = '\0';
+        src = buf;
+    }
+
+    uint32_t size = (uint32_t)str_len(src);
+    if (size == 0) {
+        buf[0] = '\n'; buf[1] = '\0';
+        src = buf; size = 1;
+    }
+
+    struct EXT2DriverRequest req = {
+        .buf = (void *)src, .name = name, .name_len = (uint8_t)str_len(name),
+        .parent_inode = parent_inode, .buffer_size = size, .is_directory = false
+    };
+
+    rc = sys_ext2_write(&req);
+    if (rc == 0) {
+        out("write: ok\n", ctx);
+        return;
+    }
+
+    if (rc == 1) {
+        struct EXT2DriverRequest dreq = {
+            .buf = NULL, .name = name, .name_len = (uint8_t)str_len(name),
+            .parent_inode = parent_inode, .buffer_size = 0, .is_directory = false
+        };
+
+        if (sys_ext2_delete(&dreq) != 0) {
+            current_color = 0xC;
+            out("Error: Cannot overwrite (failed to delete existing file).\n", ctx);
+            current_color = 0xF;
+            return;
+        }
+
+        rc = sys_ext2_write(&req);
+        if (rc == 0) {
+            out("Success: File overwritten.\n", ctx);
+        } else {
+            current_color = 0xC;
+            if (rc == 2) out("Error: Invalid parent directory after overwrite.\n", ctx);
+            else out("Error: Filesystem error after overwrite.\n", ctx);
+            current_color = 0xF;
+        }
+        return;
+    }
+
+    current_color = 0xC;
+    if (rc == 2) out("Error: Invalid parent directory.\n", ctx);
+    else out("Error: Filesystem error.\n", ctx);
+    current_color = 0xF;
+}
+
+static void cmd_scrollup(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    (void)argc; (void)argv; (void)input;
+    if (scrollback_len == 0) {
+        current_color = 0xC;
+        out("Error: No history.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+    const uint16_t step = 10;
+    if (scroll_view_pos > step) scroll_view_pos = (uint16_t)(scroll_view_pos - step);
+    else scroll_view_pos = 0;
+    print_scrollback_window(out, ctx);
+}
+
+static void cmd_scrolldown(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    (void)argc; (void)argv; (void)input;
+    if (scrollback_len == 0) {
+        current_color = 0xC;
+        out("Error: No history.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+    const uint16_t step = 10;
+    if (scroll_view_pos + step < scrollback_len) scroll_view_pos = (uint16_t)(scroll_view_pos + step);
+    else scroll_view_pos = scrollback_len;
+    print_scrollback_window(out, ctx);
+}
+
+static void cmd_help(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    (void)argc; (void)argv; (void)input;
+    out("Available commands:\n", ctx);
+    out("  cd <dir>       Change current directory\n", ctx);
+    out("  ls             List directory contents\n", ctx);
+    out("  mkdir <name>   Create a new directory\n", ctx);
+    out("  cat <file>     Display file contents\n", ctx);
+    out("  cp <src> <dst> Copy a file\n", ctx);
+    out("  rm <name>      Remove a file\n", ctx);
+    out("  mv <src> <dst> Move or rename a file\n", ctx);
+    out("  find <name>    Search for files recursively\n", ctx);
+    out("  grep <pat>     Search for pattern in input\n", ctx);
+    out("  echo <text>    Display text\n", ctx);
+    out("  touch <name>   Create an empty file\n", ctx);
+    out("  write <name>   Create a file with content\n", ctx);
+    out("  scrollup       Scroll output up\n", ctx);
+    out("  scrolldown     Scroll output down\n", ctx);
+    out("  help           Show this help message\n", ctx);
+    out("  exit           Exit the shell\n", ctx);
+    out("\n", ctx);
+    out("Pipeline supported, e.g.:\n", ctx);
+    out("  ls | grep txt\n", ctx);
+}
+
+/* Command Dispatcher */
+static void run_command(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    if (argc == 0) return;
+
+    if (str_eq(argv[0], "echo")) cmd_echo(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "cd")) cmd_cd(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "ls")) cmd_ls(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "mkdir")) cmd_mkdir(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "cat")) cmd_cat(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "cp")) cmd_cp(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "rm")) cmd_rm(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "mv")) cmd_mv(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "find")) cmd_find(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "grep")) cmd_grep(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "touch")) cmd_touch(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "write")) cmd_writefile(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "scrollup")) cmd_scrollup(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "scrolldown")) cmd_scrolldown(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "help")) cmd_help(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "exit")) {
+        out("Bye.\n", ctx);
+        sys_exit();
+    }
+    else {
+        current_color = 0xC;
+        out("Error: Unknown command: ", ctx);
+        out(argv[0], ctx);
+        out("\n", ctx);
+        current_color = 0xF;
+    }
+}
+
+static void execute_line(char *line) {
+    char *segments[MAX_PIPE_STAGES];
+    int nseg = parse_pipeline(line, segments, MAX_PIPE_STAGES);
+    if (nseg <= 0) return;
+
+    if (nseg == 1) {
+        char *argv[MAX_ARGS];
+        int argc = tokenize(segments[0], argv, MAX_ARGS);
+        if (argc == 0) return;
+        run_command(argc, argv, NULL, out_screen, NULL);
+        return;
+    }
+
+    static char pipe_buf1[OUTPUT_BUF_SIZE];
+    static char pipe_buf2[OUTPUT_BUF_SIZE];
+
+    StringBuf bufA, bufB;
+    sb_init(&bufA, pipe_buf1, OUTPUT_BUF_SIZE);
+    sb_init(&bufB, pipe_buf2, OUTPUT_BUF_SIZE);
+
+    const char *input = NULL;
+    StringBuf *curOut  = &bufA;
+    StringBuf *lastOut = NULL;
+
+    for (int i = 0; i < nseg; i++) {
+        char *argv[MAX_ARGS];
+        int argc = tokenize(segments[i], argv, MAX_ARGS);
+        if (argc == 0) continue;
+
+        sb_clear(curOut);
+        run_command(argc, argv, input, out_buffer, curOut);
+
+        lastOut = curOut;
+        input   = curOut->data;
+        curOut  = (curOut == &bufA) ? &bufB : &bufA;
+    }
+
+    if (lastOut && lastOut->len > 0) {
+        out_screen(lastOut->data, NULL);
+        if (lastOut->data[lastOut->len - 1] != '\n')
+            out_screen("\n", NULL);
+    }
+}
 
 int main(void) {
-    char cwd[256];
-    ks_strcpy(cwd, "/");
-    k_enable_keyboard();
-    for (;;) {
-        prompt_print(cwd);
+    sys_keyboard_activate();
+    sys_puts("Welcome to factOS!\n", 0xA, 0x0);
+    sys_puts("Type 'help' for available commands.\n\n", 0xF, 0x0);
 
-        // read chars until newline 
-        char line[512]; int pos = 0;
-        while (true) {
-            char c = k_getc();
-            if (c == 0) continue;
-            if (c == '\r') continue;
-            if (c == '\n') { line[pos] = 0; k_putc('\n'); break; }
-            if (c == 8 || c == 127) { if (pos > 0) { --pos; /* backspace not erasing on screen */ } continue; }
-            if (pos + 1 < (int)sizeof line) { line[pos++] = c; k_putc(c); }
-        }
-        char *cmdline = trim(line);
-        if (cmdline[0] == 0) continue;
-        run_pipeline(cmdline, cwd);
+    char line[MAX_INPUT];
+    scrollback_len   = 0;
+    scrollback_start = 0;
+    scroll_view_pos  = 0;
+    current_line_len = 0;
+    current_line_buf[0] = '\0';
+
+    while (true) {
+        sys_puts("factOS:", 0xA, 0x0);
+        sys_puts(cwd_path, 0xB, 0x0);
+        sys_puts("$ ", 0xF, 0x0);
+
+        current_color = 0xF;
+        read_line(line, MAX_INPUT);
+        if (line[0] == 0) continue;
+
+        history_add(line);
+        execute_line(line);
     }
-
     return 0;
 }

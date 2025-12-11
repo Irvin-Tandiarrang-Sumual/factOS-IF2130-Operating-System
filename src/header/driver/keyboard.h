@@ -10,19 +10,14 @@
 #define EXT_SCANCODE_DOWN      0x50
 #define EXT_SCANCODE_LEFT      0x4B
 #define EXT_SCANCODE_RIGHT     0x4D
-#define EXT_SCANCODE_PAGE_UP   0x49
-#define EXT_SCANCODE_PAGE_DOWN 0x51
 
 #define KEYBOARD_DATA_PORT     0x60
 #define EXTENDED_SCANCODE_BYTE 0xE0
-#define KEYBOARD_BUFFER_SIZE   256
 
-#define KEY_UP         0x80
-#define KEY_DOWN       0x81
-#define KEY_LEFT       0x82
-#define KEY_RIGHT      0x83
-#define KEY_PAGE_UP    0x84
-#define KEY_PAGE_DOWN  0x85
+#define SCANCODE_LSHIFT        0x2A
+#define SCANCODE_RSHIFT        0x36
+#define SCANCODE_CAPSLOCK      0x3A
+#define SCANCODE_LCTRL         0x1D  
 
 /**
  * keyboard_scancode_1_to_ascii_map[256], Convert scancode values that correspond to ASCII printables
@@ -38,14 +33,18 @@ extern const char keyboard_scancode_1_to_ascii_map[256];
  * @param read_extended_mode Optional, can be used for signaling next read is extended scancode (ex. arrow keys)
  * @param keyboard_input_on  Indicate whether keyboard ISR is activated or not
  * @param keyboard_buffer    Storing keyboard input values in ASCII
+ * @param shift_pressed      True if any Shift key is currently held
+ * @param caps_lock_on       True if Caps Lock is toggled on
+ * @param ctrl_pressed       True if any Ctrl key (left/right) is currently held
  */
 struct KeyboardDriverState {
     bool read_extended_mode;
     bool keyboard_input_on;
     char keyboard_buffer;
-    uint8_t buffer_index;
-} __attribute((packed));
-
+    bool shift_pressed;
+    bool caps_lock_on;
+    bool ctrl_pressed;
+} __attribute__((packed));
 
 /* -- Driver Interfaces -- */
 
@@ -58,6 +57,9 @@ void keyboard_state_deactivate(void);
 // Get keyboard buffer value and flush the buffer - @param buf Pointer to char buffer
 void get_keyboard_buffer(char *buf);
 
+// Query current Ctrl status (true if any Ctrl key held)
+bool keyboard_is_ctrl_pressed(void);
+
 /* -- Keyboard Interrupt Service Routine -- */
 
 /**
@@ -66,8 +68,6 @@ void get_keyboard_buffer(char *buf);
  */
 void keyboard_isr(void);
 
-char keyboard_read_char(void);
-
-void keyboard_process_scancode(uint8_t scancode);
+void process_keyboard_buffer(char *buf);
 
 #endif

@@ -62,46 +62,41 @@ extern struct TSSEntry _interrupt_tss_entry;
 /**
  * TSSEntry, Task State Segment. Used when jumping back to ring 0 / kernel
  */
-struct TSSEntry
-{
-    uint32_t prev_tss; // Previous TSS
+struct TSSEntry {
+    uint32_t prev_tss; // Previous TSS 
     uint32_t esp0;     // Stack pointer to load when changing to kernel mode
     uint32_t ss0;      // Stack segment to load when changing to kernel mode
     // Unused variables
     uint32_t unused_register[23];
 } __attribute__((packed));
+
 // Set kernel stack in TSS
 void set_tss_kernel_current_stack(void);
 
 /**
  * CPURegister, store CPU registers values.
- *
+ * 
  * @param index   CPU index register (di, si)
  * @param stack   CPU stack register (bp, sp)
  * @param general CPU general purpose register (a, b, c, d)
  * @param segment CPU extra segment register (gs, fs, es, ds)
  */
-struct CPURegister
-{
-    struct
-    {
+struct CPURegister {
+    struct {
         uint32_t edi;
         uint32_t esi;
     } __attribute__((packed)) index;
-    struct
-    {
+    struct {
         uint32_t esp;
         uint32_t ebp;
     } __attribute__((packed)) stack;
-    struct
-    {
+    struct {
         uint32_t ebx;
         uint32_t edx;
         uint32_t ecx;
         uint32_t eax;
     } __attribute__((packed)) general;
-    struct
-    {
+    struct {
         uint32_t gs;
         uint32_t fs;
         uint32_t es;
@@ -112,17 +107,16 @@ struct CPURegister
 /**
  * InterruptStack, data pushed by CPU when interrupt / exception is raised.
  * Refer to Intel x86 Vol 3a: Figure 6-4 Stack usage on transfer to Interrupt.
- *
- * Note, when returning from interrupt handler with iret, esp must be pointing to eip pushed before
+ * 
+ * Note, when returning from interrupt handler with iret, esp must be pointing to eip pushed before 
  * or in other words, CPURegister, int_number and error_code should be pop-ed from stack.
- *
+ * 
  * @param error_code Error code that pushed with the exception
  * @param eip        Instruction pointer where interrupt is raised
  * @param cs         Code segment selector where interrupt is raised
  * @param eflags     CPU eflags register when interrupt is raised
  */
-struct InterruptStack
-{
+struct InterruptStack {
     uint32_t error_code;
     uint32_t eip;
     uint32_t cs;
@@ -133,17 +127,18 @@ struct InterruptStack
  * InterruptFrame, entirety of general CPU states exactly before interrupt.
  * When used for interrupt handler, cpu.stack is kernel state before C function called,
  * not user stack when it get called. Check InterruptStack and interprivilege interrupt for more detail.
- *
+ * 
  * @param cpu        CPU state
  * @param int_number Interrupt vector value
  * @param int_stack  Hardware-defined (x86) stack state, note: will not access interprivilege ss and esp
  */
-struct InterruptFrame
-{
-    struct CPURegister cpu;
-    uint32_t int_number;
+struct InterruptFrame {
+    struct CPURegister    cpu;
+    uint32_t              int_number;
     struct InterruptStack int_stack;
 } __attribute__((packed));
+
+
 
 // Activate PIC mask for keyboard only
 void activate_keyboard_interrupt(void);
@@ -160,19 +155,18 @@ void pic_remap(void);
 /**
  * Main interrupt handler when any interrupt / exception is raised.
  * DO NOT CALL THIS FUNCTION.
- *
- * This function will be called first if any INT 0x00 - 0x40 is raised,
+ * 
+ * This function will be called first if any INT 0x00 - 0x40 is raised, 
  * and will call proper ISR for respective interrupt / exception.
- *
+ * 
  * If inter-privilege interrupt raised, SS and ESP is automatically out of main_interrupt_handler()
  * parameter. Can be checked with ((int*) info) + 4 for user $esp, 5 for user $ss
- *
+ * 
  * Again, this function is not for normal function call, all parameter will be automatically set when interrupt is called.
  * @param frame Information about CPU during interrupt is raised
  */
 void main_interrupt_handler(struct InterruptFrame frame);
 
 void syscall(struct InterruptFrame frame);
-
 
 #endif

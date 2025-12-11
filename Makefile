@@ -56,10 +56,16 @@ iso: kernel
 	@cp $(OUTPUT_FOLDER)/kernel     $(OUTPUT_FOLDER)/iso/boot/
 	@cp other/grub1                 $(OUTPUT_FOLDER)/iso/boot/grub/
 	@cp $(SOURCE_FOLDER)/menu.lst   $(OUTPUT_FOLDER)/iso/boot/grub/
-# TODO: Create ISO image
-	@genisoimage -R -b boot/grub/grub1 -no-emul-boot -boot-load-size 4 -A os \
-	-input-charset utf8 -quiet -boot-info-table \
-	-o $(OUTPUT_FOLDER)/OS2025.iso $(OUTPUT_FOLDER)/iso
+	@genisoimage -R \
+		-b boot/grub/grub1 \
+		-no-emul-boot \
+		-boot-load-size 4 \
+		-A os \
+		-input-charset utf8 \
+		-quiet \
+		-boot-info-table \
+		-o $(OUTPUT_FOLDER)/OS2025.iso \
+		$(OUTPUT_FOLDER)/iso
 	@rm -r $(OUTPUT_FOLDER)/iso/
 
 # Disk
@@ -68,11 +74,11 @@ disk:
 
 # Inserter : membuat executable inserter
 inserter:
-	$(CC) -Wno-builtin-declaration-mismatch -g -I$(SOURCE_FOLDER) \
-	$(SOURCE_FOLDER)/stdlib/string.c \
-	$(SOURCE_FOLDER)/filesystem/ext2.c \
-	$(SOURCE_FOLDER)/external/external-inserter.c \
-	-o $(OUTPUT_FOLDER)/inserter
+	@$(CC) -Wno-builtin-declaration-mismatch -g -I$(SOURCE_FOLDER) \
+		$(SOURCE_FOLDER)/stdlib/string.c \
+		$(SOURCE_FOLDER)/filesystem/ext2.c \
+		$(SOURCE_FOLDER)/external/external-inserter.c \
+		-o $(OUTPUT_FOLDER)/inserter
 
 user-shell:
 	@$(ASM) $(AFLAGS) $(SOURCE_FOLDER)/crt0.s -o crt0.o
@@ -87,7 +93,6 @@ user-shell:
 	@size --target=binary $(OUTPUT_FOLDER)/shell
 	@rm -f *.o
 
-
 insert-shell: inserter user-shell
 	@echo Inserting shell into root directory...
-	@cd $(OUTPUT_FOLDER); ./inserter shell 1 $(DISK_NAME).bin
+	@cd $(OUTPUT_FOLDER); ./inserter shell 2 $(DISK_NAME).bin
