@@ -1101,7 +1101,6 @@ static void cmd_find(int argc, char *argv[], const char *input, OutputFn out, vo
         current_color = 0xF;
         return;
     }
-    // Spec says "entire file system", so start from root
     find_recursive(2, "", argv[1], out, ctx);
 }
 
