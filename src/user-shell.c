@@ -650,6 +650,25 @@ static void find_recursive(uint32_t dir_inode, const char *dir_path, const char 
 }
 
 /* Commands */
+static void cmd_echo(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_cd(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_ls(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_mkdir(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_cat(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_cp(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_rm(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_mv(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_find(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_grep(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_touch(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_writefile(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_scrollup(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_scrolldown(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_help(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_exec(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_kill(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+static void cmd_ps(int argc, char *argv[], const char *input, OutputFn out, void *ctx);
+
 static void cmd_echo(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
     (void)input;
     for (int i = 1; i < argc; i++) {
@@ -1387,6 +1406,9 @@ static void run_command(int argc, char *argv[], const char *input, OutputFn out,
         out("Bye.\n", ctx);
         sys_exit();
     }
+    else if (str_eq(argv[0], "exec")) cmd_exec(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "kill")) cmd_kill(argc, argv, input, out, ctx);
+    else if (str_eq(argv[0], "ps"))   cmd_ps(argc, argv, input, out, ctx);
     else {
         current_color = 0xC;
         out("Error: Unknown command: ", ctx);
@@ -1394,6 +1416,128 @@ static void run_command(int argc, char *argv[], const char *input, OutputFn out,
         out("\n", ctx);
         current_color = 0xF;
     }
+}
+
+// ---- New Command Implementations ----
+
+static int32_t sys_exec(struct EXT2DriverRequest *req) {
+    int32_t ret;
+    syscall(9, (uint32_t)req, (uint32_t)&ret, 0);
+    return ret;
+}
+
+static int32_t sys_kill(int32_t pid) {
+    int32_t ret;
+    syscall(11, (uint32_t)pid, (uint32_t)&ret, 0);
+    return ret;
+}
+
+static int parse_int(const char *s) {
+    int res = 0;
+    while (*s) {
+        if (*s < '0' || *s > '9') return -1;
+        res = res * 10 + (*s - '0');
+        s++;
+    }
+    return res;
+}
+
+static void cmd_exec(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    (void)input;
+    if (argc < 2) {
+        current_color = 0xC;
+        out("Error: Usage: exec <filename>\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    uint32_t parent_inode;
+    char name[64];
+    int rc = resolve_parent(argv[1], &parent_inode, name);
+    if (rc != 0 || name[0] == 0) {
+        current_color = 0xC;
+        out("Error: Invalid path.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    // Dummy buffer for executable reading (kernel handles it, but request struct needs buffer pointer?)
+    // process_create_user_process allocates its own buffer.
+    // But it uses 'read(request)'. 'read' uses req->buf.
+    // Wait! process_create_user_process calls 'read(request)'?
+    // Review process.c:
+    // It allocates 'void *ptr = (void*)0'.
+    // Then req.buf = ptr.
+    // req.buffer_size = count * 4096.
+    // It MODIFIES the passed request struct.
+    // So we just need to pass metadata (parent, name).
+    // The kernel implementation overrides buf and buffer_size.
+    
+    struct EXT2DriverRequest req = {
+        .buf = NULL, .name = name, .name_len = (uint8_t)str_len(name),
+        .parent_inode = parent_inode, .buffer_size = 0, .is_directory = false
+    };
+
+    int32_t ret_pid = sys_exec(&req);
+    if (ret_pid > 0) {
+        out("Process created. PID: ", ctx);
+        // Print PID (simple int to string)
+        char buf[16];
+        int i = 0;
+        int n = ret_pid;
+        if (n == 0) buf[i++] = '0';
+        else {
+            while (n > 0) {
+                buf[i++] = (n % 10) + '0';
+                n /= 10;
+            }
+        }
+        // Reverse
+        for (int j=0; j<i/2; j++) {
+            char t = buf[j];
+            buf[j] = buf[i-1-j];
+            buf[i-1-j] = t;
+        }
+        buf[i] = 0;
+        out(buf, ctx);
+        out("\n", ctx);
+    } else {
+        current_color = 0xC;
+        out("Error: Execution failed.\n", ctx);
+        current_color = 0xF;
+    }
+}
+
+static void cmd_kill(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    (void)input;
+    if (argc < 2) {
+        current_color = 0xC;
+        out("Error: Usage: kill <pid>\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+    
+    int pid = parse_int(argv[1]);
+    if (pid <= 0) {
+        current_color = 0xC;
+        out("Error: Invalid PID.\n", ctx);
+        current_color = 0xF;
+        return;
+    }
+
+    if (sys_kill((int32_t)pid)) {
+        out("Process killed.\n", ctx);
+    } else {
+        current_color = 0xC;
+        out("Error: Failed to kill process (not found?).\n", ctx);
+        current_color = 0xF;
+    }
+}
+
+static void cmd_ps(int argc, char *argv[], const char *input, OutputFn out, void *ctx) {
+    (void)argc; (void)argv; (void)input;
+    out("PID   State\n", ctx);
+    out("TODO: Implement sys_ps\n", ctx);
 }
 
 static void execute_line(char *line) {

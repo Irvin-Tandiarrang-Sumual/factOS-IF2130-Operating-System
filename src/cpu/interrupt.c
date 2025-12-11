@@ -5,6 +5,8 @@
 #include <stdint.h>
 #include "header/cpu/gdt.h"
 #include "header/filesystem/ext2.h"
+#include "header/scheduler/scheduler.h"
+#include "header/memory/paging.h"
 
 struct TSSEntry _interrupt_tss_entry = {
     .ss0  = GDT_KERNEL_DATA_SEGMENT_SELECTOR,
@@ -64,8 +66,29 @@ static void debug_print_interrupt(uint8_t int_no) {
     puts(buf, 0x0F, 0x00);
 }
 
-void main_interrupt_handler(struct InterruptFrame frame){
-    switch (frame.int_number) {
+void main_interrupt_handler(struct InterruptFrame *frame){
+    switch (frame->int_number) {
+        case PIC1_OFFSET + IRQ_TIMER: {
+            pic_ack(IRQ_TIMER);
+            
+            struct Context ctx = {
+                .cpu = frame->cpu,
+                .eip = frame->int_stack.eip,
+                .eflags = frame->int_stack.eflags,
+                .page_directory_virtual_addr = paging_get_current_page_directory_addr()
+            };
+
+            // Access Ring 3 ESP at offset 16 from start of int_stack
+            // (error_code(4) + eip(4) + cs(4) + eflags(4) = 16)
+            uint8_t *isf_base = (uint8_t*)frame + sizeof(struct CPURegister) + sizeof(uint32_t);
+            ctx.cpu.stack.esp = *((uint32_t*)(isf_base + 16));
+
+            scheduler_timer_tick();
+            scheduler_save_context_to_current_running_pcb(ctx);
+            scheduler_switch_to_next_process();
+            break;
+        }
+            
         case PIC1_OFFSET + IRQ_KEYBOARD:
             keyboard_isr();
             pic_ack(IRQ_KEYBOARD);
@@ -73,13 +96,13 @@ void main_interrupt_handler(struct InterruptFrame frame){
 
  
         case 0x30:  
-            syscall(frame);
+            syscall(*frame);
             break;
 
         default:
             framebuffer_clear();
             puts("Unhandled interrupt: ", 0x0F, 0x00);
-            debug_print_interrupt(frame.int_number);
+            debug_print_interrupt(frame->int_number);
 
             while (1) {
                 __asm__ volatile("hlt");
@@ -90,6 +113,14 @@ void main_interrupt_handler(struct InterruptFrame frame){
 
 void activate_keyboard_interrupt(void) {
     out(PIC1_DATA, in(PIC1_DATA) & ~(1 << IRQ_KEYBOARD));
+}
+
+void activate_timer_interrupt(void) {
+    __asm__ volatile("cli");
+    // Setup PIT channel 0 for 100 Hz? Prompt doesn't specify.
+    // Using default rate (18.2 Hz) simply by unmasking.
+    out(PIC1_DATA, in(PIC1_DATA) & ~(1 << IRQ_TIMER));
+    __asm__ volatile("sti");
 }
 
 static uint8_t k_cursor_row = 0;
@@ -207,6 +238,26 @@ void syscall(struct InterruptFrame frame) {
             break;
 
         default:
+            break;
+
+        case 9: // exec
+            {
+                struct EXT2DriverRequest *req = (struct EXT2DriverRequest*) ebx;
+                *((int32_t*) ecx) = process_create_user_process(*req);
+            }
+            break;
+        case 10: // exit
+            process_destroy(process_get_current_process_pid());
+            scheduler_switch_to_next_process();
+            break;
+        case 11: // kill
+            *((int32_t*) ecx) = process_destroy((int32_t)ebx);
+            break;
+        case 12: // ps
+            // TODO
+            break;
+        case 13: // time
+            *((int32_t*) ecx) = (int32_t)scheduler_get_system_time();
             break;
     }
 }

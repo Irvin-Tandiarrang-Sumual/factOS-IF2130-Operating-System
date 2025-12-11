@@ -97,10 +97,9 @@ kernel_execute_user_program:
     ; [esp] -> eip, [esp+4] -> cs, [esp+8] -> eflags, [] -> user esp, [] -> user ss
     mov ecx, [esp+4] ; Save first (before pushing anything to stack) for last push
     push eax ; Stack segment selector (GDT_USER_DATA_SELECTOR), user privilege
-    mov eax, ecx
-    add eax, 0x400000 - 4
+    mov eax, 0xC0000000 - 4
     push eax ; User space stack pointer (esp), move it into last 4 MiB
-    pushf ; eflags register state, when jump inside user program
+    push 0x202 ; eflags register state (IF | Reserved)
     mov eax, 0x18 | 0x3
     push eax ; Code segment selector (GDT_USER_CODE_SELECTOR), user privilege
     mov eax, ecx
