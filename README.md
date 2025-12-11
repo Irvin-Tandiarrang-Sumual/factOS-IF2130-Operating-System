@@ -35,7 +35,7 @@
 - [Acknowledgements](#-acknowledgements)
 
 ## Introduction
-**factOS** is a simple 32-bit operating system developed from scratch as a final project for the IF2130 Operating Systems course (2024/2025). It demonstrates fundamental OS concepts including kernel development, memory management, file systems, and user interaction.
+**factOS** is a simple 32-bit operating system developed from scratch as a final project for the IF2130 Operating Systems course (2025). It demonstrates fundamental OS concepts including kernel development, memory management, file systems, and user interaction.
 
 ## Features
 This project is divided into several milestones, implementing the following capabilities:
@@ -161,3 +161,4 @@ tugas-besar-os-factos/
 <div align="center">
 Made with ❤️ by factOS
 </div>
+
