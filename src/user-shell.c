@@ -673,6 +673,25 @@ static void cmd_ls(int argc, char *argv[], const char *input, OutputFn out, void
             current_color = 0xF;
             return;
         }
+        if (name[0] != 0) {
+            uint8_t type;
+            uint32_t next_inode;
+            rc = lookup_entry_in_dir(parent_inode, name, &next_inode, &type);
+            if (rc != 0) {
+                current_color = 0xC;
+                out("Error: Directory not found.\n", ctx);
+                current_color = 0xF;
+                return;
+            }
+            if (type != EXT2_FT_DIR) {
+                current_color = 0xC;
+                out("Error: Not a directory.\n", ctx);
+                current_color = 0xF;
+                return;
+            }
+            parent_inode = next_inode;
+            name[0] = 0; 
+        }
     }
 
     char dir_buf[BLOCK_SIZE];
@@ -692,28 +711,31 @@ static void cmd_ls(int argc, char *argv[], const char *input, OutputFn out, void
         return;
     }
 
+    current_color = 0x9; 
+    out(".  ", ctx);
+    out("..  ", ctx);
+    current_color = 0xF;
+
     uint32_t off = 0;
     while (off + sizeof(struct EXT2DirectoryEntry) <= BLOCK_SIZE) {
         struct EXT2DirectoryEntry *e = (struct EXT2DirectoryEntry *)((uint8_t *)dir_buf + off);
         if (e->rec_len < sizeof(struct EXT2DirectoryEntry) || e->rec_len == 0) break;
 
         if (e->inode != 0 && e->name_len > 0) {
-            char name[64];
-            dirent_get_name(e, name, sizeof(name));
-            int nlen = str_len(name);
-            if (!is_dot(name, nlen) && !is_dotdot(name, nlen)) {
-                if (e->file_type == EXT2_FT_DIR) {
-                    current_color = 0x9; // Blue for directory
-                    out(name, ctx);
-                    current_color = 0xF;
-                } else {
-                    out(name, ctx);
-                }
+            char entry_name[64];
+            dirent_get_name(e, entry_name, sizeof(entry_name));
+            
+            if (!is_dot(entry_name, e->name_len) && !is_dotdot(entry_name, e->name_len)) {
+                if (e->file_type == EXT2_FT_DIR) current_color = 0x9; // Blue
+                else current_color = 0xF; // White
+
+                out(entry_name, ctx);
                 out("  ", ctx);
             }
         }
         off += e->rec_len;
     }
+    current_color = 0xF;
     out("\n", ctx);
 }
 
