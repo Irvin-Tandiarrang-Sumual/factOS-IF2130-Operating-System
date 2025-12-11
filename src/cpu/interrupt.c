@@ -117,8 +117,6 @@ void activate_keyboard_interrupt(void) {
 
 void activate_timer_interrupt(void) {
     __asm__ volatile("cli");
-    // Setup PIT channel 0 for 100 Hz? Prompt doesn't specify.
-    // Using default rate (18.2 Hz) simply by unmasking.
     out(PIC1_DATA, in(PIC1_DATA) & ~(1 << IRQ_TIMER));
     __asm__ volatile("sti");
 }
@@ -165,9 +163,7 @@ void puts(const char *s, uint8_t fg, uint8_t bg) {
 
 void set_tss_kernel_current_stack(void) {
     uint32_t stack_ptr;
-    // Reading base stack frame instead esp
     __asm__ volatile ("mov %%ebp, %0": "=r"(stack_ptr) : /* <Empty> */);
-    // Add 8 because 4 for ret address and other 4 is for stack_ptr variable
     _interrupt_tss_entry.esp0 = stack_ptr + 8; 
 }
 

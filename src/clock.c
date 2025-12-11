@@ -42,14 +42,7 @@ int main(void) {
     
     while (1) {
         uint32_t tick = sys_time();
-        if (tick != last_tick && (tick % 18) == 0) { // Every ~1 sec
-            // \r doesn't work well with sys_puts logic (it appends char by char).
-            // user-shell sys_puts usage handled logic. interrupt.c puts() handles \n, \b.
-            // \r? interrupt.c puts() doesn't seem to handle \r.
-            // I'll print newline for now.
-            // Or implementing \r in kernel puts?
-            // "Recap" objective doesn't ask for cursor control in kernel.
-            // I'll just print on new line.
+        if (tick != last_tick && (tick % 18) == 0) { 
             sys_puts("Time: ", 0xF, 0x0);
             print_int(tick / 18);
             sys_puts(" s\n", 0xF, 0x0);
