@@ -4,8 +4,8 @@
 #include "header/text/framebuffer.h"
 #include <stddef.h>
 
-#define KBD_KEY_UP    0x10
-#define KBD_KEY_DOWN  0x11
+// #define KBD_KEY_UP    0x10
+// #define KBD_KEY_DOWN  0x11
 
 /**
  * Mapping scancode ke ASCII standard QWERTY layout.
@@ -213,10 +213,16 @@ void keyboard_isr(void) {
             keyboard_state.ctrl_pressed = false;
         }
         else if (scancode == EXT_SCANCODE_UP) {
-            keyboard_state.keyboard_buffer = KBD_KEY_UP;
+            keyboard_state.keyboard_buffer = KEY_UP;
         }
         else if (scancode == EXT_SCANCODE_DOWN) {
-            keyboard_state.keyboard_buffer = KBD_KEY_DOWN;
+            keyboard_state.keyboard_buffer = KEY_DOWN;
+        }
+        else if (scancode == EXT_SCANCODE_LEFT) {
+            keyboard_state.keyboard_buffer = KEY_LEFT;
+        }
+        else if (scancode == EXT_SCANCODE_RIGHT) {
+            keyboard_state.keyboard_buffer = KEY_RIGHT;
         }
 
         keyboard_state.read_extended_mode = false;

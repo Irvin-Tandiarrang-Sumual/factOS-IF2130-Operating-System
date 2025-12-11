@@ -110,7 +110,7 @@ void puts(const char *s, uint8_t fg, uint8_t bg) {
                 k_cursor_row--;
                 k_cursor_col = FRAMEBUFFER_COLS - 1;
             }
-            framebuffer_write(k_cursor_row, k_cursor_col, ' ', fg, bg);
+            // framebuffer_write(k_cursor_row, k_cursor_col, ' ', fg, bg);
         }
         else {
             framebuffer_write(k_cursor_row, k_cursor_col, c, fg, bg);
