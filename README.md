@@ -125,10 +125,10 @@ The factOS shell supports the following commands:
 
 ## Screenshots
 **Main View**
-![Main View](image1.png)
+(image1.png)
 
 **Features Demo**
-![Features](image2.png)
+(image2.png)
 
 ## Project Structure
 ```
@@ -160,5 +160,6 @@ tugas-besar-os-factos/
 <div align="center">
 Made with ❤️ by factOS
 </div>
+
 
 
